@@ -1,0 +1,13 @@
+# Booru pane generator
+
+Generates cropped, screenshot-style images of a booru search bar and its results. Static site, no build step: open `index.html` or serve the directory.
+
+## Modes
+
+**Search sequence** — a list of steps, each with the full query and a result count. Every step renders as its own pane. Tags added since the previous step are highlighted in the bar and listed as chips (`Added`, `Excluded` for `-tag`, `Removed`). The result line shows the count, the delta from the previous step, and the page count. Export one step, every step as separate PNGs, or all steps stacked in one PNG.
+
+**Tag dropdown** — a search bar with an autocomplete list. Enter suggestions one per line as `tag_name count [category]`; the category (`general`, `artist`, `copyright`, `character`, `meta`) sets the tag colour, and the typed part of each tag is bolded.
+
+Counts accept `12,340`, `96k`, `2.1M`. Theme, pane width and export scale are global. State is kept in `localStorage`.
+
+PNG export uses [html-to-image](https://github.com/bubkoo/html-to-image) 1.11.13 (MIT), vendored in `vendor/`.

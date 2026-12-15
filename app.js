@@ -1,0 +1,422 @@
+'use strict';
+
+const STORE_KEY = 'booru-pane-generator:v1';
+const CATEGORIES = ['general', 'artist', 'copyright', 'character', 'meta'];
+
+const DEFAULTS = {
+  mode: 'seq',
+  theme: 'light',
+  width: 620,
+  scale: 2,
+  seq: {
+    perPage: 20,
+    showLabel: true,
+    showChanges: true,
+    highlight: true,
+    showDelta: true,
+    showPager: true,
+    wrap: true,
+    thumbs: 6,
+    steps: [
+      { query: '1girl', count: '6,900,000' },
+      { query: '1girl blue_eyes', count: '1,950,000' },
+      { query: '1girl blue_eyes -hat', count: '1,720,000' },
+      { query: '1girl blue_eyes -hat silver_hair', count: '96,400' },
+      { query: '1girl blue_eyes silver_hair -solo', count: '21,300' },
+    ],
+  },
+  dd: {
+    query: '1girl blu',
+    selected: 1,
+    compact: true,
+    caret: true,
+    bold: true,
+    items: [
+      'blush 3.4M general',
+      'blue_eyes 2.1M general',
+      'blue_hair 1.0M general',
+      'blunt_bangs 420k general',
+      'blue_archive 118k copyright',
+      'blurry 310k general',
+      'blue_dress 150k general',
+      'blue_(pokemon) 5.2k character',
+      'bluethebone 1.3k artist',
+    ].join('\n'),
+  },
+};
+
+let state = load();
+
+function load() {
+  const base = structuredClone(DEFAULTS);
+  try {
+    const saved = JSON.parse(localStorage.getItem(STORE_KEY));
+    if (saved && typeof saved === 'object') {
+      Object.assign(base, saved);
+      base.seq = Object.assign(structuredClone(DEFAULTS.seq), saved.seq);
+      base.dd = Object.assign(structuredClone(DEFAULTS.dd), saved.dd);
+    }
+  } catch { /* corrupt or unavailable storage: use defaults */ }
+  return base;
+}
+
+function save() {
+  try { localStorage.setItem(STORE_KEY, JSON.stringify(state)); } catch { /* ignore */ }
+}
+
+// ---------- helpers ----------
+
+const $ = (sel, root = document) => root.querySelector(sel);
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const tokens = (q) => q.trim().split(/\s+/).filter(Boolean);
+const fmt = (n) => n.toLocaleString('en-US');
+
+// Accepts "12,340", "12340", "2.1M", "118k". Returns null if not a number.
+function parseCount(text) {
+  const m = String(text).trim().replace(/,/g, '').match(/^(\d+(?:\.\d+)?)([kmb])?$/i);
+  if (!m) return null;
+  const mult = { k: 1e3, m: 1e6, b: 1e9 }[(m[2] || '').toLowerCase()] || 1;
+  return Math.round(parseFloat(m[1]) * mult);
+}
+
+function compact(n) {
+  if (n >= 1e6) return (n / 1e6).toFixed(n >= 1e7 ? 0 : 1).replace(/\.0$/, '') + 'M';
+  if (n >= 1e3) return (n / 1e3).toFixed(n >= 1e4 ? 0 : 1).replace(/\.0$/, '') + 'k';
+  return String(n);
+}
+
+function getPath(path) {
+  return path.split('.').reduce((o, k) => o[k], state);
+}
+
+function setPath(path, value) {
+  const keys = path.split('.');
+  const last = keys.pop();
+  keys.reduce((o, k) => o[k], state)[last] = value;
+}
+
+// ---------- sequence mode ----------
+
+function diffStep(i) {
+  const cur = tokens(state.seq.steps[i].query);
+  const prev = i > 0 ? tokens(state.seq.steps[i - 1].query) : [];
+  const prevSet = new Set(prev);
+  const curSet = new Set(cur);
+  return {
+    cur,
+    added: new Set(cur.filter((t) => !prevSet.has(t))),
+    removed: prev.filter((t) => !curSet.has(t)),
+  };
+}
+
+function pagerHtml(pages) {
+  if (pages <= 1) return '';
+  const nums = [];
+  const head = Math.min(pages, 5);
+  for (let p = 1; p <= head; p++) nums.push(`<span class="${p === 1 ? 'cur' : ''}">${p}</span>`);
+  if (pages > head + 1) nums.push('<span class="off">…</span>');
+  if (pages > head) nums.push(`<span>${fmt(pages)}</span>`);
+  return `<div class="pager"><span class="off">&lt;</span>${nums.join('')}<span>&gt;</span></div>`;
+}
+
+function seqPaneHtml(i) {
+  const o = state.seq;
+  const step = o.steps[i];
+  const { cur, added, removed } = diffStep(i);
+  const count = parseCount(step.count);
+  const prevCount = i > 0 ? parseCount(o.steps[i - 1].count) : null;
+
+  const bar = cur.length
+    ? cur.map((t) => {
+        const cls = ['t', t.startsWith('-') ? 'neg' : '', o.highlight && added.has(t) ? 'new' : ''].filter(Boolean).join(' ');
+        return `<span class="${cls}">${esc(t)}</span>`;
+      }).join(' ')
+    : '<span class="ph">Search</span>';
+
+  let changes = '';
+  if (o.showChanges) {
+    const chips = [
+      ...cur.filter((t) => added.has(t)).map((t) => t.startsWith('-')
+        ? `<span class="chip neg"><i>Excluded</i><span>${esc(t)}</span></span>`
+        : `<span class="chip add"><i>Added</i><span>${esc(t)}</span></span>`),
+      ...removed.map((t) => `<span class="chip rem"><i>Removed</i><span>${esc(t)}</span></span>`),
+    ];
+    if (chips.length) changes = `<div class="changes">${chips.join('')}</div>`;
+  }
+
+  let results = '';
+  if (count !== null) {
+    const perPage = Math.max(1, Number(o.perPage) || 1);
+    const pages = Math.ceil(count / perPage);
+    let delta = '';
+    if (o.showDelta && prevCount !== null && prevCount !== count) {
+      const d = count - prevCount;
+      delta = ` <span class="delta">(${d > 0 ? '+' : '−'}${fmt(Math.abs(d))})</span>`;
+    }
+    const pagesText = pages > 1 ? ` <span class="pages">· page 1 of ${fmt(pages)}</span>` : '';
+    results = `<div class="results"><b>${fmt(count)}</b> ${count === 1 ? 'post' : 'posts'}${delta}${pagesText}</div>`;
+    if (count === 0) {
+      results += '<div class="none">No posts found.</div>';
+    } else {
+      const n = Math.min(count, perPage, Math.max(0, Number(o.thumbs) || 0));
+      if (n > 0) {
+        const slots = Math.max(n, Number(o.thumbs));
+        const cells = Array.from({ length: slots }, (_, k) => `<div${k >= n ? ' style="visibility:hidden"' : ''}></div>`);
+        results += `<div class="thumbs">${cells.join('')}</div>`;
+      }
+      if (o.showPager) results += pagerHtml(pages);
+    }
+  }
+
+  return `<div class="pane" data-theme="${esc(state.theme)}" style="width:${Number(state.width)}px">
+    ${o.showLabel ? `<div class="step-label">Step ${i + 1} of ${o.steps.length}</div>` : ''}
+    <div class="bar"><div class="input${o.wrap ? '' : ' nowrap'}">${bar}</div><div class="go">Search</div></div>
+    ${changes}${results}
+  </div>`;
+}
+
+function seqEditorHtml() {
+  const o = state.seq;
+  const check = (key, label) => `<label><input type="checkbox" data-path="seq.${key}"${o[key] ? ' checked' : ''}> ${label}</label>`;
+  const steps = o.steps.map((s, i) => `
+    <div class="step">
+      <div class="step-head">
+        <b>Step ${i + 1}</b>
+        <button data-act="up" data-i="${i}" title="Move up"${i === 0 ? ' disabled' : ''}>↑</button>
+        <button data-act="down" data-i="${i}" title="Move down"${i === o.steps.length - 1 ? ' disabled' : ''}>↓</button>
+        <button data-act="dup" data-i="${i}" title="Insert a copy after this step">⧉</button>
+        <button data-act="del" data-i="${i}" title="Delete"${o.steps.length === 1 ? ' disabled' : ''}>✕</button>
+      </div>
+      <div class="step-row">
+        <input class="q" type="text" data-path="seq.steps.${i}.query" value="${esc(s.query)}" placeholder="tags, -excluded_tag" spellcheck="false">
+        <input class="c" type="text" data-path="seq.steps.${i}.count" value="${esc(s.count)}" placeholder="result count">
+      </div>
+    </div>`).join('');
+
+  return `
+    <h2>Display</h2>
+    <div class="opts">
+      ${check('showLabel', 'Step label')}
+      ${check('showChanges', 'Change chips')}
+      ${check('highlight', 'Highlight new tags in bar')}
+      ${check('showDelta', 'Count delta')}
+      ${check('showPager', 'Paginator')}
+      ${check('wrap', 'Wrap long queries')}
+      <label>Thumbnails <input type="number" data-path="seq.thumbs" min="0" max="12" value="${Number(o.thumbs)}"></label>
+      <label>Posts per page <input type="number" data-path="seq.perPage" min="1" value="${Number(o.perPage)}"></label>
+    </div>
+    <h2>Steps</h2>
+    <p class="hint">Each step is the full query at that point. Changes against the previous step are detected automatically. Prefix a tag with <code>-</code> to exclude it. Counts accept <code>12,340</code>, <code>96k</code>, <code>2.1M</code>; leave empty to hide results.</p>
+    ${steps}
+    <button data-act="add" class="primary">+ Add step</button>`;
+}
+
+function seqAction(act, i) {
+  const steps = state.seq.steps;
+  if (act === 'add') steps.push({ ...steps[steps.length - 1] });
+  if (act === 'dup') steps.splice(i + 1, 0, { ...steps[i] });
+  if (act === 'del' && steps.length > 1) steps.splice(i, 1);
+  if (act === 'up' && i > 0) [steps[i - 1], steps[i]] = [steps[i], steps[i - 1]];
+  if (act === 'down' && i < steps.length - 1) [steps[i + 1], steps[i]] = [steps[i], steps[i + 1]];
+}
+
+// ---------- dropdown mode ----------
+
+// One suggestion per line: "tag_name count [category]". Count and category are optional.
+function parseItems(text) {
+  return text.split('\n').map((line) => line.trim()).filter(Boolean).map((line) => {
+    const parts = line.split(/\s+/);
+    let category = 'general';
+    let count = null;
+    if (parts.length > 1 && CATEGORIES.includes(parts[parts.length - 1].toLowerCase())) category = parts.pop().toLowerCase();
+    if (parts.length > 1 && parseCount(parts[parts.length - 1]) !== null) count = parseCount(parts.pop());
+    return { name: parts.join(' '), count, category };
+  });
+}
+
+function ddPaneHtml() {
+  const o = state.dd;
+  const items = parseItems(o.items);
+  const endsWithSpace = /\s$/.test(o.query);
+  const words = tokens(o.query);
+  const typed = endsWithSpace ? '' : (words[words.length - 1] || '');
+  const needle = typed.replace(/^-/, '').toLowerCase();
+
+  const text = words.map((t) => `<span class="t${t.startsWith('-') ? ' neg' : ''}">${esc(t)}</span>`).join(' ') + (endsWithSpace && words.length ? ' ' : '');
+  const caret = o.caret ? '<span class="caret"></span>' : '';
+  const input = text || caret ? text + caret : '<span class="ph">Search</span>';
+
+  const rows = items.map((it, k) => {
+    let name = esc(it.name);
+    const at = needle ? it.name.toLowerCase().indexOf(needle) : -1;
+    if (o.bold && at >= 0) {
+      name = esc(it.name.slice(0, at)) + '<b>' + esc(it.name.slice(at, at + needle.length)) + '</b>' + esc(it.name.slice(at + needle.length));
+    }
+    const n = it.count === null ? '' : `<span class="n">${o.compact ? compact(it.count) : fmt(it.count)}</span>`;
+    return `<div class="dd-row${k + 1 === Number(o.selected) ? ' sel' : ''}"><span class="name cat-${it.category}">${name}</span>${n}</div>`;
+  }).join('');
+
+  return `<div class="pane" data-theme="${esc(state.theme)}" style="width:${Number(state.width)}px">
+    <div class="bar">
+      <div class="dd-wrap" style="flex:1;min-width:0">
+        <div class="input nowrap">${input}</div>
+        ${rows ? `<div class="dd">${rows}</div>` : ''}
+      </div>
+      <div class="go">Search</div>
+    </div>
+  </div>`;
+}
+
+function ddEditorHtml() {
+  const o = state.dd;
+  const check = (key, label) => `<label><input type="checkbox" data-path="dd.${key}"${o[key] ? ' checked' : ''}> ${label}</label>`;
+  return `
+    <h2>Display</h2>
+    <div class="opts">
+      ${check('compact', 'Compact counts (2.1M)')}
+      ${check('bold', 'Bold the typed part')}
+      ${check('caret', 'Text caret')}
+      <label>Highlighted row <input type="number" data-path="dd.selected" min="0" value="${Number(o.selected)}"></label>
+    </div>
+    <h2>Search bar text</h2>
+    <label class="field">
+      <input type="text" data-path="dd.query" value="${esc(o.query)}" spellcheck="false">
+      <span>The last word is the tag being typed; it is what gets bolded in the list.</span>
+    </label>
+    <h2>Suggestions</h2>
+    <p class="hint">One per line: <code>tag_name count [category]</code>. Counts accept <code>2.1M</code>, <code>118k</code>, <code>5,200</code>. Category is one of ${CATEGORIES.join(', ')} and sets the tag colour. Highlighted row 0 = none.</p>
+    <textarea rows="14" data-path="dd.items" spellcheck="false">${esc(o.items)}</textarea>`;
+}
+
+// ---------- rendering ----------
+
+function shotHtml(label, file, paneHtml) {
+  return `<div class="shot">
+    <div class="shot-bar"><span>${esc(label)}</span>
+      <button data-export="png" data-file="${esc(file)}">PNG</button>
+      <button data-export="copy">Copy</button>
+      <span class="msg"></span>
+    </div>${paneHtml}</div>`;
+}
+
+function renderPreview() {
+  const actions = $('#preview-actions');
+  const preview = $('#preview');
+  if (state.mode === 'seq') {
+    actions.innerHTML = `
+      <button data-export="all" class="primary">Download every step</button>
+      <button data-export="stack">Download as one stacked image</button>
+      <span class="msg shot-bar"></span>`;
+    preview.innerHTML = state.seq.steps
+      .map((_, i) => shotHtml(`Step ${i + 1}`, `booru-step-${String(i + 1).padStart(2, '0')}.png`, seqPaneHtml(i)))
+      .join('');
+  } else {
+    actions.innerHTML = '';
+    preview.innerHTML = shotHtml('Dropdown', 'booru-dropdown.png', ddPaneHtml());
+  }
+}
+
+function renderEditor() {
+  $('#editor').innerHTML = state.mode === 'seq' ? seqEditorHtml() : ddEditorHtml();
+  for (const b of document.querySelectorAll('#modes button')) b.classList.toggle('on', b.dataset.mode === state.mode);
+  for (const el of document.querySelectorAll('.globals [data-path]')) el.value = getPath(el.dataset.path);
+}
+
+function renderAll() {
+  renderEditor();
+  renderPreview();
+}
+
+// ---------- export ----------
+
+async function toBlob(node) {
+  const blob = await htmlToImage.toBlob(node, { pixelRatio: Number(state.scale) || 1, skipFonts: true });
+  if (!blob) throw new Error('Rendering produced no image');
+  return blob;
+}
+
+function download(blob, name) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = name;
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+}
+
+function flash(el, text, isError) {
+  if (!el) return;
+  el.textContent = text;
+  el.style.color = isError ? '#ff7b72' : '';
+  clearTimeout(el._t);
+  el._t = setTimeout(() => { el.textContent = ''; }, 2500);
+}
+
+async function handleExport(btn) {
+  const kind = btn.dataset.export;
+  const msg = btn.parentElement.querySelector('.msg');
+  try {
+    if (kind === 'png' || kind === 'copy') {
+      const blob = await toBlob(btn.closest('.shot').querySelector('.pane'));
+      if (kind === 'png') {
+        download(blob, btn.dataset.file);
+      } else {
+        await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+        flash(msg, 'Copied');
+      }
+    } else if (kind === 'all') {
+      const shots = [...document.querySelectorAll('#preview .shot')];
+      for (const shot of shots) {
+        download(await toBlob(shot.querySelector('.pane')), shot.querySelector('[data-file]').dataset.file);
+        await new Promise((r) => setTimeout(r, 150)); // browsers drop downloads fired in the same tick
+      }
+      flash(msg, `${shots.length} files`);
+    } else if (kind === 'stack') {
+      const stage = $('#stage');
+      stage.innerHTML = `<div class="stack">${state.seq.steps.map((_, i) => seqPaneHtml(i)).join('')}</div>`;
+      try {
+        download(await toBlob(stage.firstElementChild), 'booru-sequence.png');
+      } finally {
+        stage.innerHTML = '';
+      }
+    }
+  } catch (err) {
+    console.error(err);
+    flash(msg, `Export failed: ${err.message}`, true);
+  }
+}
+
+// ---------- events ----------
+
+document.addEventListener('input', (e) => {
+  const el = e.target.closest('[data-path]');
+  if (!el) return;
+  let value = el.type === 'checkbox' ? el.checked : el.value;
+  if (el.type === 'number' || 'num' in el.dataset) value = Number(value);
+  setPath(el.dataset.path, value);
+  save();
+  renderPreview();
+});
+
+document.addEventListener('click', (e) => {
+  const btn = e.target.closest('button');
+  if (!btn) return;
+  if (btn.dataset.mode) {
+    state.mode = btn.dataset.mode;
+  } else if (btn.dataset.act) {
+    seqAction(btn.dataset.act, Number(btn.dataset.i));
+  } else if (btn.dataset.export) {
+    handleExport(btn);
+    return;
+  } else if (btn.id === 'reset') {
+    if (!confirm('Replace everything with the sample data?')) return;
+    state = structuredClone(DEFAULTS);
+  } else {
+    return;
+  }
+  save();
+  renderAll();
+});
+
+renderAll();
