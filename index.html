@@ -2,35 +2,18 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Booru pane generator</title>
 <link rel="stylesheet" href="style.css">
 </head>
-<body>
+<body data-view="preview">
 <header class="top">
   <h1>Booru pane generator</h1>
   <nav class="modes" id="modes">
-    <button data-mode="seq">Search sequence</button>
-    <button data-mode="dd">Tag dropdown</button>
+    <button data-mode="seq"><span class="long">Search </span>sequence</button>
+    <button data-mode="dd"><span class="long">Tag </span>dropdown</button>
   </nav>
-  <div class="globals">
-    <label>Theme
-      <select data-path="theme">
-        <option value="light">Light</option>
-        <option value="dark">Dark</option>
-      </select>
-    </label>
-    <label><input type="checkbox" data-path="heading"> "Search" heading</label>
-    <label>Width <input type="number" data-path="width" min="280" max="1600" step="10"></label>
-    <label>Export scale
-      <select data-path="scale" data-num>
-        <option value="1">1x</option>
-        <option value="2">2x</option>
-        <option value="3">3x</option>
-      </select>
-    </label>
-    <button id="reset" class="ghost" title="Restore the sample data">Reset</button>
-  </div>
+  <button id="reset" class="ghost" title="Restore the sample data">Reset</button>
 </header>
 <main>
   <section class="editor" id="editor"></section>
@@ -39,6 +22,13 @@
     <div id="preview"></div>
   </section>
 </main>
+<nav class="mobile-bar" id="mobile-bar">
+  <div class="views">
+    <button data-view="edit">Edit</button>
+    <button data-view="preview">Preview</button>
+  </div>
+  <div class="mobile-dl" id="mobile-dl"></div>
+</nav>
 <div id="stage" aria-hidden="true"></div>
 <script src="vendor/html-to-image.js"></script>
 <script src="app.js"></script>

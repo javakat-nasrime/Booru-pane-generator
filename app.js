@@ -248,6 +248,18 @@ const gutterColor = () => state.seq.gutter || GUTTER_DEFAULT[state.theme] || GUT
 const paneWidth = () => Math.min(1600, Math.max(280, Number(state.width) || DEFAULTS.width));
 const seqColumns = () => Math.min(6, Math.max(1, Math.round(Number(state.seq.columns)) || 1));
 
+function appearanceHtml() {
+  const opt = (v, label, cur) => `<option value="${v}"${String(cur) === String(v) ? ' selected' : ''}>${label}</option>`;
+  return `
+    <h2>Appearance</h2>
+    <div class="opts">
+      <label>Theme <select data-path="theme">${opt('light', 'Light', state.theme)}${opt('dark', 'Dark', state.theme)}</select></label>
+      <label><input type="checkbox" data-path="heading"${state.heading ? ' checked' : ''}> "Search" heading</label>
+      <label>Width <input type="number" data-path="width" min="280" max="1600" step="10" value="${Number(state.width)}"></label>
+      <label>Export scale <select data-path="scale" data-num>${opt(1, '1x', state.scale)}${opt(2, '2x', state.scale)}${opt(3, '3x', state.scale)}</select></label>
+    </div>`;
+}
+
 function seqEditorHtml() {
   const o = state.seq;
   const check = (key, label) => `<label><input type="checkbox" data-path="seq.${key}"${o[key] ? ' checked' : ''}> ${label}</label>`;
@@ -261,12 +273,16 @@ function seqEditorHtml() {
         <button data-act="del" data-i="${i}" title="Delete"${o.steps.length === 1 ? ' disabled' : ''}>✕</button>
       </div>
       <div class="step-row">
-        <input class="q" type="text" data-path="seq.steps.${i}.query" value="${esc(s.query)}" placeholder="tags, -excluded_tag" spellcheck="false">
-        <input class="c" type="text" data-path="seq.steps.${i}.count" value="${esc(s.count)}" placeholder="result count">
+        <textarea class="q" rows="1" data-path="seq.steps.${i}.query" placeholder="tags  -excluded_tag" spellcheck="false" autocapitalize="none" autocorrect="off" enterkeyhint="done">${esc(s.query)}</textarea>
+        <input class="c" type="text" inputmode="decimal" data-path="seq.steps.${i}.count" value="${esc(s.count)}" placeholder="posts" aria-label="Post count for step ${i + 1}">
       </div>
     </div>`).join('');
 
   return `
+    <h2>Steps</h2>
+    <p class="hint">Each step is the full query for one panel; added, <code>-excluded</code> and removed tags are detected from the step before. Counts: <code>12,340</code>, <code>96k</code>, <code>2.1M</code>; empty hides results.</p>
+    ${steps}
+    <button data-act="add" class="add-step">+ Add step</button>
     <h2>Display</h2>
     <div class="opts">
       ${check('frame', 'Panel frame')}
@@ -281,10 +297,7 @@ function seqEditorHtml() {
       <label>Columns <input type="number" data-path="seq.columns" min="1" max="6" value="${Number(o.columns)}"></label>
       <label>Posts per page <input type="number" data-path="seq.perPage" min="1" value="${Number(o.perPage)}"></label>
     </div>
-    <h2>Steps</h2>
-    <p class="hint">Each step is the full query at that point. A step can add, exclude and remove any number of tags; changes against the previous step are detected automatically. Prefix a tag with <code>-</code> to exclude it. Counts accept <code>12,340</code>, <code>96k</code>, <code>2.1M</code>; leave empty to hide results.</p>
-    ${steps}
-    <button data-act="add">+ Add step</button>`;
+    ${appearanceHtml()}`;
 }
 
 function seqAction(act, i) {
@@ -345,6 +358,14 @@ function ddEditorHtml() {
   const o = state.dd;
   const check = (key, label) => `<label><input type="checkbox" data-path="dd.${key}"${o[key] ? ' checked' : ''}> ${label}</label>`;
   return `
+    <h2>Search bar text</h2>
+    <label class="field">
+      <input type="text" data-path="dd.query" value="${esc(o.query)}" spellcheck="false" autocapitalize="none" autocorrect="off">
+      <span>The last word is the tag being typed; it is what gets bolded in the list.</span>
+    </label>
+    <h2>Suggestions</h2>
+    <p class="hint">One per line: <code>tag_name count [category]</code>. Counts accept <code>2.1M</code>, <code>118k</code>, <code>5,200</code>. Category is one of ${CATEGORIES.join(', ')} and sets the tag colour. Highlighted row 0 = none.</p>
+    <textarea rows="10" data-path="dd.items" spellcheck="false" autocapitalize="none" autocorrect="off">${esc(o.items)}</textarea>
     <h2>Display</h2>
     <div class="opts">
       ${check('compact', 'Short counts (2.1M)')}
@@ -352,14 +373,7 @@ function ddEditorHtml() {
       ${check('caret', 'Text caret')}
       <label>Highlighted row <input type="number" data-path="dd.selected" min="0" value="${Number(o.selected)}"></label>
     </div>
-    <h2>Search bar text</h2>
-    <label class="field">
-      <input type="text" data-path="dd.query" value="${esc(o.query)}" spellcheck="false">
-      <span>The last word is the tag being typed; it is what gets bolded in the list.</span>
-    </label>
-    <h2>Suggestions</h2>
-    <p class="hint">One per line: <code>tag_name count [category]</code>. Counts accept <code>2.1M</code>, <code>118k</code>, <code>5,200</code>. Category is one of ${CATEGORIES.join(', ')} and sets the tag colour. Highlighted row 0 = none.</p>
-    <textarea rows="14" data-path="dd.items" spellcheck="false">${esc(o.items)}</textarea>`;
+    ${appearanceHtml()}`;
 }
 
 // ---------- rendering ----------
@@ -367,8 +381,8 @@ function ddEditorHtml() {
 const ICON_DOWNLOAD = '<svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2v8.5M4.5 7.5 8 11l3.5-3.5M2.5 13.5h11"/></svg>';
 const ICON_COPY = '<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><rect x="5.5" y="5.5" width="8" height="8" rx="1"/><path d="M10.5 5.5v-3h-8v8h3"/></svg>';
 
-function shotHtml(file, paneHtml) {
-  return `<div class="shot">
+function shotHtml(file, paneHtml, i = -1) {
+  return `<div class="shot" data-i="${i}">
     <div class="shot-tools">
       <span class="msg"></span>
       <button data-export="png" data-file="${esc(file)}" title="Download this panel as PNG">${ICON_DOWNLOAD.replace(/"16"/g, '"14"')}</button>
@@ -379,12 +393,28 @@ function shotHtml(file, paneHtml) {
 const stripOpen = () => `<div class="strip${state.seq.frame ? ' framed' : ''}" style="grid-template-columns:repeat(${seqColumns()},max-content);background:${gutterColor()}">`;
 const stackHtml = () => `${stripOpen()}${state.seq.steps.map((_, i) => seqPaneHtml(i)).join('')}</div>`;
 
-// Exported pixel size of a node, as "W×H".
-function pixelSize(node) {
-  const r = node.getBoundingClientRect();
+// Render markup in the off-screen stage, at full size.
+async function stageBlob(html) {
+  const stage = $('#stage');
+  stage.innerHTML = html;
+  try {
+    return await toBlob(stage.firstElementChild);
+  } finally {
+    stage.innerHTML = '';
+  }
+}
+
+// Exported pixel size of some markup, as "W×H".
+function stageSize(html) {
+  const stage = $('#stage');
+  stage.innerHTML = html;
+  const r = stage.firstElementChild.getBoundingClientRect();
+  stage.innerHTML = '';
   const k = Number(state.scale) || 1;
   return `${Math.round(r.width * k)}×${Math.round(r.height * k)}`;
 }
+
+const panelHtml = (shot) => (state.mode === 'dd' ? ddPaneHtml() : seqPaneHtml(Number(shot.dataset.i)));
 
 const stepFile = (i) => `booru-step-${String(i + 1).padStart(2, '0')}.png`;
 
@@ -395,32 +425,58 @@ function renderPreview() {
   if (state.mode === 'seq') {
     const n = state.seq.steps.length;
     preview.innerHTML = stripOpen() + state.seq.steps
-      .map((_, i) => shotHtml(stepFile(i), seqPaneHtml(i)))
+      .map((_, i) => shotHtml(stepFile(i), seqPaneHtml(i), i))
       .join('') + '</div>';
-    const stage = $('#stage');
-    stage.innerHTML = stackHtml();
-    size = pixelSize(stage.firstElementChild);
-    stage.innerHTML = '';
+    size = stageSize(stackHtml());
     actions.innerHTML = `
       <button data-export="stack" class="download">${ICON_DOWNLOAD}<span>Download strip</span><small>${size} PNG</small></button>
       <button data-export="zip">All steps as ZIP <small>${n} PNG${n === 1 ? '' : 's'}</small></button>`;
   } else {
     preview.innerHTML = shotHtml('booru-dropdown.png', ddPaneHtml());
-    size = pixelSize(preview.querySelector('.pane'));
+    size = stageSize(ddPaneHtml());
     actions.innerHTML = `
       <button data-export="main" data-file="booru-dropdown.png" class="download">${ICON_DOWNLOAD}<span>Download PNG</span><small>${size}</small></button>
       <button data-export="main-copy">Copy image</button>`;
   }
   actions.insertAdjacentHTML('beforeend', '<button data-export="link" title="Copy a link that restores this exact setup">Copy link</button><span class="msg"></span>');
+  const main = actions.querySelector('.download');
+  $('#mobile-dl').innerHTML = `<span class="msg"></span>${main.outerHTML.replace(/<small>.*?<\/small>/, '')}`;
+  fitPreview();
 }
+
+// Scale the preview down to the available width (phones, many columns). Exports are
+// rendered off-screen at full size, so this affects only what is shown.
+function fitPreview() {
+  const preview = $('#preview');
+  const node = preview.firstElementChild;
+  if (!node) return;
+  node.style.zoom = '';
+  const avail = preview.clientWidth;
+  if (avail <= 0) return; // hidden view; refit when shown
+  const k = Math.min(1, avail / node.offsetWidth);
+  node.style.zoom = k < 1 ? String(k) : '';
+  node.style.setProperty('--kinv', String(1 / k));
+}
+
+function setView(view) {
+  document.body.dataset.view = view;
+  for (const b of document.querySelectorAll('[data-view]')) {
+    if (b.tagName === 'BUTTON') b.classList.toggle('on', b.dataset.view === view);
+  }
+  if (view === 'preview') fitPreview();
+  else autosizeAll();
+}
+
+function autosize(el) {
+  el.style.height = 'auto';
+  el.style.height = `${el.scrollHeight + 2}px`;
+}
+const autosizeAll = () => document.querySelectorAll('textarea.q').forEach(autosize);
 
 function renderEditor() {
   $('#editor').innerHTML = state.mode === 'seq' ? seqEditorHtml() : ddEditorHtml();
   for (const b of document.querySelectorAll('#modes button')) b.classList.toggle('on', b.dataset.mode === state.mode);
-  for (const el of document.querySelectorAll('.globals [data-path]')) {
-    if (el.type === 'checkbox') el.checked = getPath(el.dataset.path);
-    else el.value = getPath(el.dataset.path);
-  }
+  autosizeAll();
 }
 
 function renderAll() {
@@ -434,6 +490,22 @@ async function toBlob(node) {
   const blob = await htmlToImage.toBlob(node, { pixelRatio: Number(state.scale) || 1, skipFonts: true });
   if (!blob) throw new Error('Rendering produced no image');
   return blob;
+}
+
+// On phones, open the share sheet (Save Image, send to an app); elsewhere, download.
+async function deliver(blob, name) {
+  const file = new File([blob], name, { type: blob.type });
+  if (matchMedia('(pointer: coarse)').matches && navigator.canShare?.({ files: [file] })) {
+    try {
+      await navigator.share({ files: [file] });
+      return 'Shared';
+    } catch (err) {
+      if (err.name === 'AbortError') return '';
+      // NotAllowedError: the render outlasted the tap's permission window. Fall back.
+    }
+  }
+  download(blob, name);
+  return 'Saved';
 }
 
 function download(blob, name) {
@@ -521,26 +593,27 @@ function zipStore(files) {
 async function handleExport(btn) {
   const kind = btn.dataset.export;
   const msg = btn.parentElement.querySelector('.msg');
-  const copyImage = async (blob) => {
-    await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+  // Safari only allows clipboard writes started inside the click, so hand it a promise.
+  const copyImage = async (html) => {
+    await navigator.clipboard.write([new ClipboardItem({ 'image/png': stageBlob(html) })]);
     flash(msg, 'Copied');
   };
+  const saveImage = async (html, name) => flash(msg, await deliver(await stageBlob(html), name));
   try {
     if (kind === 'png' || kind === 'copy') {
-      const blob = await toBlob(btn.closest('.shot').querySelector('.pane'));
-      if (kind === 'copy') await copyImage(blob);
-      else { download(blob, btn.dataset.file); flash(msg, 'Saved'); }
+      const html = panelHtml(btn.closest('.shot'));
+      if (kind === 'copy') await copyImage(html);
+      else await saveImage(html, btn.dataset.file);
     } else if (kind === 'main' || kind === 'main-copy') {
-      const blob = await toBlob($('#preview .pane'));
-      if (kind === 'main-copy') await copyImage(blob);
-      else { download(blob, btn.dataset.file); flash(msg, 'Saved'); }
+      if (kind === 'main-copy') await copyImage(ddPaneHtml());
+      else await saveImage(ddPaneHtml(), btn.dataset.file);
     } else if (kind === 'zip') {
       btn.disabled = true;
       try {
         const files = [];
-        for (const [i, pane] of [...document.querySelectorAll('#preview .pane')].entries()) {
+        for (let i = 0; i < state.seq.steps.length; i++) {
           flash(msg, `Rendering ${i + 1}/${state.seq.steps.length}…`);
-          files.push({ name: stepFile(i), bytes: new Uint8Array(await (await toBlob(pane)).arrayBuffer()) });
+          files.push({ name: stepFile(i), bytes: new Uint8Array(await (await stageBlob(seqPaneHtml(i))).arrayBuffer()) });
         }
         download(zipStore(files), 'booru-steps.zip');
         flash(msg, 'Saved');
@@ -548,14 +621,8 @@ async function handleExport(btn) {
         btn.disabled = false;
       }
     } else if (kind === 'stack') {
-      const stage = $('#stage');
-      stage.innerHTML = stackHtml();
-      try {
-        download(await toBlob(stage.firstElementChild), 'booru-strip.png');
-        flash(msg, 'Saved');
-      } finally {
-        stage.innerHTML = '';
-      }
+      flash(msg, 'Rendering…');
+      await saveImage(stackHtml(), 'booru-strip.png');
     } else if (kind === 'link') {
       writeHash();
       await navigator.clipboard.writeText(location.href);
@@ -575,13 +642,38 @@ document.addEventListener('input', (e) => {
   let value = el.type === 'checkbox' ? el.checked : el.value;
   if (el.type === 'number' || 'num' in el.dataset) value = Number(value);
   setPath(el.dataset.path, value);
+  if (el.matches('textarea.q')) autosize(el);
   save();
   renderPreview();
 });
 
+// Step queries are one logical line; Enter finishes editing instead of adding a newline.
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' && e.target.matches('textarea.q')) {
+    e.preventDefault();
+    e.target.blur();
+  }
+});
+
+window.addEventListener('resize', () => {
+  fitPreview();
+  autosizeAll();
+});
+
 document.addEventListener('click', (e) => {
   const btn = e.target.closest('button');
-  if (!btn) return;
+  if (!btn) {
+    if (!e.target.closest('#preview')) return; // e.g. the synthetic click on a download link
+    // Tapping a panel selects it, revealing its download/copy tools on touch screens.
+    const shot = e.target.closest('#preview .shot');
+    for (const el of document.querySelectorAll('#preview .shot.sel')) if (el !== shot) el.classList.remove('sel');
+    if (shot) shot.classList.toggle('sel');
+    return;
+  }
+  if (btn.dataset.view) {
+    setView(btn.dataset.view);
+    return;
+  }
   if (btn.dataset.mode) {
     state.mode = btn.dataset.mode;
   } else if (btn.dataset.act) {
@@ -611,3 +703,4 @@ window.addEventListener('hashchange', () => {
 });
 
 renderAll();
+setView(document.body.dataset.view);
