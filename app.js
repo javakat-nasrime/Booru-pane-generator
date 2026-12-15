@@ -11,7 +11,8 @@ const DEFAULTS = {
   heading: true,
   seq: {
     perPage: 20,
-    showLabel: true,
+    frame: true,
+    columns: 1,
     showChanges: true,
     highlight: true,
     showDelta: true,
@@ -21,9 +22,8 @@ const DEFAULTS = {
     steps: [
       { query: '1girl', count: '6,900,000' },
       { query: '1girl blue_eyes', count: '1,950,000' },
-      { query: '1girl blue_eyes -hat', count: '1,720,000' },
-      { query: '1girl blue_eyes -hat silver_hair', count: '96,400' },
-      { query: '1girl blue_eyes silver_hair -solo', count: '21,300' },
+      { query: '1girl blue_eyes silver_hair long_hair -hat', count: '88,200' },
+      { query: '1girl blue_eyes silver_hair -solo -monochrome', count: '19,600' },
     ],
   },
   dd: {
@@ -178,13 +178,14 @@ function seqPaneHtml(i) {
     }
   }
 
-  return `<div class="pane" data-theme="${esc(state.theme)}" style="width:${Number(state.width)}px">
-    ${o.showLabel ? `<div class="step-label">Step ${i + 1} of ${o.steps.length}</div>` : ''}
+  return `<div class="pane${o.frame ? ' framed' : ''}" data-theme="${esc(state.theme)}" style="width:${Number(state.width)}px">
     ${headingHtml()}
     <div class="bar"><div class="input${o.wrap ? '' : ' nowrap'}">${bar}</div>${GO}</div>
     ${changes}${results}
   </div>`;
 }
+
+const seqColumns = () => Math.min(6, Math.max(1, Math.round(Number(state.seq.columns)) || 1));
 
 function seqEditorHtml() {
   const o = state.seq;
@@ -207,17 +208,18 @@ function seqEditorHtml() {
   return `
     <h2>Display</h2>
     <div class="opts">
-      ${check('showLabel', 'Step label')}
+      ${check('frame', 'Panel frame')}
       ${check('showChanges', 'Change chips')}
       ${check('highlight', 'Highlight new tags in bar')}
       ${check('showDelta', 'Count delta')}
       ${check('showPager', 'Paginator')}
       ${check('wrap', 'Wrap long queries')}
       <label>Thumbnails <input type="number" data-path="seq.thumbs" min="0" max="12" value="${Number(o.thumbs)}"></label>
+      <label>Columns <input type="number" data-path="seq.columns" min="1" max="6" value="${Number(o.columns)}"></label>
       <label>Posts per page <input type="number" data-path="seq.perPage" min="1" value="${Number(o.perPage)}"></label>
     </div>
     <h2>Steps</h2>
-    <p class="hint">Each step is the full query at that point. Changes against the previous step are detected automatically. Prefix a tag with <code>-</code> to exclude it. Counts accept <code>12,340</code>, <code>96k</code>, <code>2.1M</code>; leave empty to hide results.</p>
+    <p class="hint">Each step is the full query at that point. A step can add, exclude and remove any number of tags; changes against the previous step are detected automatically. Prefix a tag with <code>-</code> to exclude it. Counts accept <code>12,340</code>, <code>96k</code>, <code>2.1M</code>; leave empty to hide results.</p>
     ${steps}
     <button data-act="add" class="primary">+ Add step</button>`;
 }
@@ -318,13 +320,15 @@ function renderPreview() {
   if (state.mode === 'seq') {
     actions.innerHTML = `
       <button data-export="all" class="primary">Download every step</button>
-      <button data-export="stack">Download as one stacked image</button>
+      <button data-export="stack">Download as one strip</button>
       <span class="msg shot-bar"></span>`;
+    preview.style.cssText = `display:grid;grid-template-columns:repeat(${seqColumns()},max-content);gap:0 14px`;
     preview.innerHTML = state.seq.steps
       .map((_, i) => shotHtml(`Step ${i + 1}`, `booru-step-${String(i + 1).padStart(2, '0')}.png`, seqPaneHtml(i)))
       .join('');
   } else {
     actions.innerHTML = '';
+    preview.style.cssText = '';
     preview.innerHTML = shotHtml('Dropdown', 'booru-dropdown.png', ddPaneHtml());
   }
 }
@@ -390,7 +394,7 @@ async function handleExport(btn) {
       flash(msg, `${shots.length} files`);
     } else if (kind === 'stack') {
       const stage = $('#stage');
-      stage.innerHTML = `<div class="stack">${state.seq.steps.map((_, i) => seqPaneHtml(i)).join('')}</div>`;
+      stage.innerHTML = `<div class="stack${state.seq.frame ? ' framed' : ''}" data-theme="${esc(state.theme)}" style="grid-template-columns:repeat(${seqColumns()},max-content)">${state.seq.steps.map((_, i) => seqPaneHtml(i)).join('')}</div>`;
       try {
         download(await toBlob(stage.firstElementChild), 'booru-sequence.png');
       } finally {

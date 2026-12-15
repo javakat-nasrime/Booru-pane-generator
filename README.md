@@ -4,7 +4,7 @@ Generates cropped, screenshot-style images of a Danbooru-style search bar and it
 
 ## Modes
 
-**Search sequence** — a list of steps, each with the full query and a result count. Every step renders as its own pane. Tags added since the previous step are highlighted in the bar and listed as chips (`Added`, `Excluded` for `-tag`, `Removed`). The result line shows the count, the delta from the previous step, and the page count. Export one step, every step as separate PNGs, or all steps stacked in one PNG.
+**Search sequence** — a list of steps, each with the full query and a result count. Every step renders as its own pane. Panes are framed like comic-strip panels. A step can change any number of tags; tags added since the previous step are highlighted in the bar and listed as chips (`Added`, `Excluded` for `-tag`, `Removed`). The result line shows the count, the delta from the previous step, and the page count. Export one step, every step as separate PNGs, or all steps as one strip PNG (column count is configurable).
 
 **Tag dropdown** — a search bar with an autocomplete list. Enter suggestions one per line as `tag_name count [category]`; the category (`general`, `artist`, `copyright`, `character`, `meta`) sets the tag colour, and the typed part of each tag is bolded.
 

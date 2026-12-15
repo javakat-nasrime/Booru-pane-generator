@@ -60,12 +60,14 @@ main { flex: 1; display: flex; min-height: 0; }
 .shot-bar button { padding: 1px 8px; font-size: 12px; }
 .shot-bar .msg { color: #6fcf97; }
 #stage { position: fixed; left: -100000px; top: 0; }
-#stage .stack { display: flex; flex-direction: column; }
+#stage .stack { display: grid; background: #fff; }
+#stage .stack[data-theme=dark] { background: #1e1e2c; }
+#stage .stack.framed { gap: 12px; padding: 12px; }
 
 /* ---------- pane: the part that gets exported ----------
    Fonts, sizes and colours follow Danbooru's stylesheet (light and dark themes). */
 .pane {
-  --bg: #ffffff; --fg: #000000; --muted: #9192a7; --link: #0075f8;
+  --frame: #000000; --bg: #ffffff; --fg: #000000; --muted: #9192a7; --link: #0075f8;
   --border: #d1d1da; --input-bg: #ffffff; --btn-bg: #e8e8ec; --btn-fg: #000000; --btn-border: #d1d1da;
   --neg: #ed2426; --add-bg: #d9f5df; --add-fg: #006e19;
   --neg-bg: #ffe0e0; --neg-fg: #c00004; --rem-bg: #e8e8ec; --rem-fg: #5b5c79;
@@ -77,7 +79,7 @@ main { flex: 1; display: flex; min-height: 0; }
   padding: 12px 14px; display: block;
 }
 .pane[data-theme=dark] {
-  --bg: #1e1e2c; --fg: #d1d1da; --muted: #9192a7; --link: #009be6;
+  --frame: #d1d1da; --bg: #1e1e2c; --fg: #d1d1da; --muted: #9192a7; --link: #009be6;
   --border: #777892; --input-bg: #3f4058; --btn-bg: #d1d1da; --btn-fg: #1e1e2c; --btn-border: #9192a7;
   --neg: #ff8a8b; --add-bg: #1d5230; --add-fg: #93e49a;
   --neg-bg: #5c2329; --neg-fg: #ff8a8b; --rem-bg: #2c2d3f; --rem-fg: #ababbc;
@@ -85,7 +87,7 @@ main { flex: 1; display: flex; min-height: 0; }
   --c-general: #009be6; --c-artist: #ff8a8b; --c-copyright: #c797ff;
   --c-character: #35c64a; --c-meta: #ead084;
 }
-.pane .step-label { font-size: 11px; font-weight: bold; color: var(--muted); text-transform: uppercase; letter-spacing: .05em; margin-bottom: 6px; }
+.pane.framed { border: 2px solid var(--frame); }
 .pane .h2 { font: bold 16px/1.5 Tahoma, Verdana, "DejaVu Sans", Helvetica, sans-serif; }
 .pane .bar { display: flex; align-items: stretch; }
 .pane .input {
