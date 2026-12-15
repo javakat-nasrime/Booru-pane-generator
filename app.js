@@ -17,6 +17,7 @@ const DEFAULTS = {
     showChanges: true,
     highlight: true,
     showDelta: true,
+    showPages: true,
     showPager: true,
     wrap: true,
     thumbs: 6,
@@ -275,7 +276,7 @@ function seqPaneHtml(i) {
       const d = count - prevCount;
       delta = ` <span class="delta">(${d > 0 ? '+' : '−'}${fmt(Math.abs(d))})</span>`;
     }
-    const pagesText = pages > 1 ? ` <span class="pages">· page 1 of ${fmt(pages)}</span>` : '';
+    const pagesText = o.showPages && pages > 1 ? ` <span class="pages">· page 1 of ${fmt(pages)}</span>` : '';
     results = `<div class="results"><b>${fmt(count)}</b> ${count === 1 ? 'post' : 'posts'}${delta}${pagesText}</div>`;
     if (count === 0) {
       results += '<div class="none">No posts found.</div>';
@@ -368,6 +369,7 @@ function seqEditorHtml() {
       ${check('showChanges', 'Change chips')}
       ${check('highlight', 'Highlight new tags in bar')}
       ${check('showDelta', 'Count delta')}
+      ${check('showPages', 'Page number text')}
       ${check('showPager', 'Paginator')}
       ${check('wrap', 'Wrap long queries')}
       <label title="Number of thumbnails at Large size; Small and Medium fill the row. 0 hides them.">Thumbnails <input type="number" data-path="seq.thumbs" min="0" max="12" value="${Number(o.thumbs)}"></label>
