@@ -238,6 +238,9 @@ function pagerHtml(pages) {
   return `<div class="pager"><span class="off">${ICON_PREV}</span>${nums.join('')}<span>${ICON_NEXT}</span></div>`;
 }
 
+// Target thumbnail size and gap (px) for the fixed sizes; they stretch slightly to fill the row.
+const THUMB_FIT = { s: { size: 40, gap: 6 }, m: { size: 64, gap: 8 } };
+
 function seqPaneHtml(i) {
   const o = state.seq;
   const step = o.steps[i];
@@ -277,7 +280,13 @@ function seqPaneHtml(i) {
     if (count === 0) {
       results += '<div class="none">No posts found.</div>';
     } else {
-      const maxThumbs = Math.min(12, Math.max(0, Math.round(Number(o.thumbs)) || 0));
+      let maxThumbs = Math.min(12, Math.max(0, Math.round(Number(o.thumbs)) || 0));
+      // Small and medium fill the row with as many thumbnails as fit (count 0 still hides them).
+      const fit = THUMB_FIT[o.thumbSize];
+      if (fit && maxThumbs > 0) {
+        const inner = paneWidth() - 28 - (o.frame ? 4 : 0); // pane padding and frame border
+        maxThumbs = Math.max(1, Math.floor((inner + fit.gap) / (fit.size + fit.gap)));
+      }
       const n = Math.min(count, perPage, maxThumbs);
       if (n > 0) {
         const slots = maxThumbs;
@@ -361,7 +370,7 @@ function seqEditorHtml() {
       ${check('showDelta', 'Count delta')}
       ${check('showPager', 'Paginator')}
       ${check('wrap', 'Wrap long queries')}
-      <label>Thumbnails <input type="number" data-path="seq.thumbs" min="0" max="12" value="${Number(o.thumbs)}"></label>
+      <label title="Number of thumbnails at Large size; Small and Medium fill the row. 0 hides them.">Thumbnails <input type="number" data-path="seq.thumbs" min="0" max="12" value="${Number(o.thumbs)}"></label>
       <label>Size <select data-path="seq.thumbSize">${[['s', 'Small'], ['m', 'Medium'], ['l', 'Large']].map(([v, t]) => `<option value="${v}"${o.thumbSize === v ? ' selected' : ''}>${t}</option>`).join('')}</select></label>
       <label>Strip background <input type="color" data-path="seq.gutter" value="${gutterColor()}">
         <button data-act="gutter-reset" title="Use the theme's default"${o.gutter ? '' : ' disabled'}>Default</button></label>

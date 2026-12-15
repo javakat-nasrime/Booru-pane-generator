@@ -8,6 +8,6 @@ Generates cropped, screenshot-style images of a Danbooru-style search bar and it
 
 **Tag dropdown** — a search bar with an autocomplete list. Enter suggestions one per line as `tag_name count [category]`; the category (`general`, `artist`, `copyright`, `character`, `meta`) sets the tag colour, and the typed part of each tag is bolded.
 
-Counts accept `12,340`, `96k`, `2.1M`. Thumbnail placeholders come in small, medium and large (fills the width). Theme, pane width and export scale are global. State is kept in `localStorage` and mirrored into the URL hash (`#s=…`), so copying the address (or "Copy link") gives a link that restores the same setup.
+Counts accept `12,340`, `96k`, `2.1M`. Thumbnail placeholders come in small, medium and large; every size fills the row (smaller sizes show more thumbnails). Theme, pane width and export scale are global. State is kept in `localStorage` and mirrored into the URL hash (`#s=…`), so copying the address (or "Copy link") gives a link that restores the same setup.
 
 Image export uses [html-to-image](https://github.com/bubkoo/html-to-image) 1.11.13 (MIT), vendored in `vendor/`.
