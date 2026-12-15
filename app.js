@@ -20,6 +20,7 @@ const DEFAULTS = {
     showPager: true,
     wrap: true,
     thumbs: 6,
+    thumbSize: 'l', // s | m | l (l fills the width)
     steps: [
       // Each step lists only what changes: `tag` adds, `-tag` excludes, `!tag` removes.
       { changes: '1girl', count: '6,900,000' },
@@ -87,6 +88,7 @@ function normalize(saved) {
   const clamp = (v, lo, hi, fallback) => (Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : fallback);
   base.width = clamp(base.width, 280, 1600, DEFAULTS.width);
   base.scale = clamp(base.scale, 1, 3, DEFAULTS.scale);
+  if (!['s', 'm', 'l'].includes(base.seq.thumbSize)) base.seq.thumbSize = DEFAULTS.seq.thumbSize;
   base.seq.thumbs = clamp(base.seq.thumbs, 0, 12, DEFAULTS.seq.thumbs);
   base.seq.columns = clamp(base.seq.columns, 1, 6, DEFAULTS.seq.columns);
   if (!/^#[0-9a-f]{6}$/i.test(base.seq.gutter)) base.seq.gutter = '';
@@ -280,7 +282,7 @@ function seqPaneHtml(i) {
       if (n > 0) {
         const slots = maxThumbs;
         const cells = Array.from({ length: slots }, (_, k) => `<div${k >= n ? ' style="visibility:hidden"' : ''}></div>`);
-        results += `<div class="thumbs">${cells.join('')}</div>`;
+        results += `<div class="thumbs size-${esc(o.thumbSize)}">${cells.join('')}</div>`;
       }
       if (o.showPager) results += pagerHtml(pages);
     }
@@ -360,6 +362,7 @@ function seqEditorHtml() {
       ${check('showPager', 'Paginator')}
       ${check('wrap', 'Wrap long queries')}
       <label>Thumbnails <input type="number" data-path="seq.thumbs" min="0" max="12" value="${Number(o.thumbs)}"></label>
+      <label>Size <select data-path="seq.thumbSize">${[['s', 'Small'], ['m', 'Medium'], ['l', 'Large']].map(([v, t]) => `<option value="${v}"${o.thumbSize === v ? ' selected' : ''}>${t}</option>`).join('')}</select></label>
       <label>Strip background <input type="color" data-path="seq.gutter" value="${gutterColor()}">
         <button data-act="gutter-reset" title="Use the theme's default"${o.gutter ? '' : ' disabled'}>Default</button></label>
       <label>Columns <input type="number" data-path="seq.columns" min="1" max="6" value="${Number(o.columns)}"></label>
@@ -460,7 +463,7 @@ function shotHtml(file, paneHtml, i = -1) {
   return `<div class="shot" data-i="${i}">
     <div class="shot-tools">
       <span class="msg"></span>
-      <button data-export="png" data-file="${esc(file)}" title="Download this panel as PNG">${ICON_DOWNLOAD.replace(/"16"/g, '"14"')}</button>
+      <button data-export="png" data-file="${esc(file)}" title="Download this panel">${ICON_DOWNLOAD.replace(/"16"/g, '"14"')}</button>
       <button data-export="copy" title="Copy this panel to the clipboard">${ICON_COPY}</button>
     </div>${paneHtml}</div>`;
 }
@@ -469,11 +472,11 @@ const stripOpen = () => `<div class="strip${state.seq.frame ? ' framed' : ''}" s
 const stackHtml = () => `${stripOpen()}${state.seq.steps.map((_, i) => seqPaneHtml(i)).join('')}</div>`;
 
 // Render markup in the off-screen stage, at full size.
-async function stageBlob(html) {
+async function stageBlob(html, type) {
   const stage = $('#stage');
   stage.innerHTML = html;
   try {
-    return await toBlob(stage.firstElementChild);
+    return await toBlob(stage.firstElementChild, type);
   } finally {
     stage.innerHTML = '';
   }
@@ -491,7 +494,7 @@ function stageSize(html) {
 
 const panelHtml = (shot) => (state.mode === 'dd' ? ddPaneHtml() : seqPaneHtml(Number(shot.dataset.i)));
 
-const stepFile = (i) => `booru-step-${String(i + 1).padStart(2, '0')}.png`;
+const stepFile = (i) => `booru-step-${String(i + 1).padStart(2, '0')}.jpg`;
 
 function renderPreview() {
   const actions = $('#preview-actions');
@@ -504,13 +507,13 @@ function renderPreview() {
       .join('') + '</div>';
     size = stageSize(stackHtml());
     actions.innerHTML = `
-      <button data-export="stack" class="download">${ICON_DOWNLOAD}<span>Download strip</span><small>${size} PNG</small></button>
-      <button data-export="zip">All steps as ZIP <small>${n} PNG${n === 1 ? '' : 's'}</small></button>`;
+      <button data-export="stack" class="download">${ICON_DOWNLOAD}<span>Download strip</span><small>${size} JPG</small></button>
+      <button data-export="zip">All steps as ZIP <small>${n} JPG${n === 1 ? '' : 's'}</small></button>`;
   } else {
-    preview.innerHTML = shotHtml('booru-dropdown.png', ddPaneHtml());
+    preview.innerHTML = shotHtml('booru-dropdown.jpg', ddPaneHtml());
     size = stageSize(ddPaneHtml());
     actions.innerHTML = `
-      <button data-export="main" data-file="booru-dropdown.png" class="download">${ICON_DOWNLOAD}<span>Download PNG</span><small>${size}</small></button>
+      <button data-export="main" data-file="booru-dropdown.jpg" class="download">${ICON_DOWNLOAD}<span>Download</span><small>${size} JPG</small></button>
       <button data-export="main-copy">Copy image</button>`;
   }
   actions.insertAdjacentHTML('beforeend', '<button data-export="link" title="Copy a link that restores this exact setup">Copy link</button><span class="msg"></span>');
@@ -561,8 +564,10 @@ function renderAll() {
 
 // ---------- export ----------
 
-async function toBlob(node) {
-  const blob = await htmlToImage.toBlob(node, { pixelRatio: Number(state.scale) || 1, skipFonts: true });
+// Downloads are JPEG (flat UI, small files). The clipboard only accepts PNG, so copies use PNG.
+async function toBlob(node, type = 'image/jpeg') {
+  const canvas = await htmlToImage.toCanvas(node, { pixelRatio: Number(state.scale) || 1, skipFonts: true });
+  const blob = await new Promise((resolve) => canvas.toBlob(resolve, type, 0.92));
   if (!blob) throw new Error('Rendering produced no image');
   return blob;
 }
@@ -601,7 +606,7 @@ function flash(el, text, isError) {
   el._t = setTimeout(() => { el.textContent = ''; }, 2500);
 }
 
-// Minimal ZIP writer (stored, no compression: PNG data is already compressed).
+// Minimal ZIP writer (stored, no compression: JPEG data is already compressed).
 const CRC_TABLE = (() => {
   const t = new Uint32Array(256);
   for (let n = 0; n < 256; n++) {
@@ -670,7 +675,7 @@ async function handleExport(btn) {
   const msg = btn.parentElement.querySelector('.msg');
   // Safari only allows clipboard writes started inside the click, so hand it a promise.
   const copyImage = async (html) => {
-    await navigator.clipboard.write([new ClipboardItem({ 'image/png': stageBlob(html) })]);
+    await navigator.clipboard.write([new ClipboardItem({ 'image/png': stageBlob(html, 'image/png') })]);
     flash(msg, 'Copied');
   };
   const saveImage = async (html, name) => flash(msg, await deliver(await stageBlob(html), name));
@@ -697,7 +702,7 @@ async function handleExport(btn) {
       }
     } else if (kind === 'stack') {
       flash(msg, 'Rendering…');
-      await saveImage(stackHtml(), 'booru-strip.png');
+      await saveImage(stackHtml(), 'booru-strip.jpg');
     } else if (kind === 'link') {
       writeHash();
       await navigator.clipboard.writeText(location.href);

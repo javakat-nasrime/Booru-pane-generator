@@ -164,6 +164,10 @@ button.download small { font-weight: 400; font-size: 12px; opacity: .8; padding-
 .pane .results .delta, .pane .results .pages { color: var(--muted); }
 .pane .thumbs { display: flex; gap: 8px; margin-top: 10px; overflow: hidden; }
 .pane .thumbs div { flex: 1; min-width: 0; aspect-ratio: 1; background: var(--thumb); border-radius: 3px; }
+/* Fixed sizes that still shrink to fit when there are too many for the width. */
+.pane .thumbs.size-m div { flex: 0 1 64px; }
+.pane .thumbs.size-s div { flex: 0 1 40px; }
+.pane .thumbs.size-s { gap: 6px; }
 .pane .none { margin-top: 10px; }
 .pane .pager { display: flex; justify-content: center; align-items: center; gap: 8px; margin-top: auto; padding-top: 16px; }
 .pane .pager span { padding: 4px 12px; color: var(--link); display: flex; align-items: center; min-height: 26px; }
