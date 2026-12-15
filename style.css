@@ -120,6 +120,8 @@ button.download small { font-weight: 400; font-size: 12px; opacity: .8; padding-
   flex: none; height: 24px; padding: 0 6px; display: flex; align-items: center;
   background: var(--btn-bg); color: var(--btn-fg); border: 1px solid var(--btn-border); border-left: none;
 }
+/* Wrap long queries between tags only, never inside a tag. */
+.pane .t { white-space: nowrap; }
 .pane .t.neg { color: var(--neg); }
 .pane .t.new { background: var(--add-bg); box-shadow: 0 0 0 1px var(--add-bg); }
 .pane .t.new.neg { background: var(--neg-bg); box-shadow: 0 0 0 1px var(--neg-bg); }
