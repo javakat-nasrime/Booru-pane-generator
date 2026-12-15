@@ -48,21 +48,76 @@ const DEFAULTS = {
 
 let state = load();
 
-function load() {
+// The whole editor state travels in the URL hash (#s=<base64url JSON>), so a
+// link restores exactly what was on screen. localStorage is the fallback.
+function encodeState(obj) {
+  let bin = '';
+  for (const byte of new TextEncoder().encode(JSON.stringify(obj))) bin += String.fromCharCode(byte);
+  return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+function decodeState(text) {
+  const bin = atob(text.replace(/-/g, '+').replace(/_/g, '/'));
+  return JSON.parse(new TextDecoder().decode(Uint8Array.from(bin, (c) => c.charCodeAt(0))));
+}
+
+function readHash() {
+  const m = location.hash.match(/^#s=([\w-]+)$/);
+  if (!m) return null;
+  try { return decodeState(m[1]); } catch { return null; }
+}
+
+// Merge untrusted saved data over the defaults, keeping only values of the expected shape.
+function normalize(saved) {
   const base = structuredClone(DEFAULTS);
-  try {
-    const saved = JSON.parse(localStorage.getItem(STORE_KEY));
-    if (saved && typeof saved === 'object') {
-      Object.assign(base, saved);
-      base.seq = Object.assign(structuredClone(DEFAULTS.seq), saved.seq);
-      base.dd = Object.assign(structuredClone(DEFAULTS.dd), saved.dd);
+  if (!saved || typeof saved !== 'object') return base;
+  const take = (target, source) => {
+    if (!source || typeof source !== 'object') return;
+    for (const key of Object.keys(target)) {
+      if (typeof source[key] === typeof target[key] && typeof target[key] !== 'object') target[key] = source[key];
     }
-  } catch { /* corrupt or unavailable storage: use defaults */ }
+  };
+  take(base, saved);
+  take(base.seq, saved.seq);
+  take(base.dd, saved.dd);
+  if (!['seq', 'dd'].includes(base.mode)) base.mode = DEFAULTS.mode;
+  if (!['light', 'dark'].includes(base.theme)) base.theme = DEFAULTS.theme;
+  const clamp = (v, lo, hi, fallback) => (Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : fallback);
+  base.width = clamp(base.width, 280, 1600, DEFAULTS.width);
+  base.scale = clamp(base.scale, 1, 3, DEFAULTS.scale);
+  base.seq.thumbs = clamp(base.seq.thumbs, 0, 12, DEFAULTS.seq.thumbs);
+  base.seq.columns = clamp(base.seq.columns, 1, 6, DEFAULTS.seq.columns);
+  const steps = Array.isArray(saved.seq?.steps) ? saved.seq.steps : [];
+  const clean = steps.slice(0, 100)
+    .filter((st) => st && typeof st === 'object')
+    .map((st) => ({ query: String(st.query ?? ''), count: String(st.count ?? '') }));
+  if (clean.length) base.seq.steps = clean;
   return base;
+}
+
+function load() {
+  const fromUrl = readHash();
+  if (fromUrl) return normalize(fromUrl);
+  try {
+    return normalize(JSON.parse(localStorage.getItem(STORE_KEY)));
+  } catch {
+    return normalize(null); // corrupt or unavailable storage
+  }
+}
+
+let hashTimer = 0;
+let lastHash = location.hash;
+
+function writeHash() {
+  clearTimeout(hashTimer);
+  lastHash = '#s=' + encodeState(state);
+  history.replaceState(null, '', lastHash);
 }
 
 function save() {
   try { localStorage.setItem(STORE_KEY, JSON.stringify(state)); } catch { /* ignore */ }
+  clearTimeout(hashTimer);
+  hashTimer = setTimeout(writeHash, 250);
 }
 
 // ---------- helpers ----------
@@ -221,7 +276,7 @@ function seqEditorHtml() {
     <h2>Steps</h2>
     <p class="hint">Each step is the full query at that point. A step can add, exclude and remove any number of tags; changes against the previous step are detected automatically. Prefix a tag with <code>-</code> to exclude it. Counts accept <code>12,340</code>, <code>96k</code>, <code>2.1M</code>; leave empty to hide results.</p>
     ${steps}
-    <button data-act="add" class="primary">+ Add step</button>`;
+    <button data-act="add">+ Add step</button>`;
 }
 
 function seqAction(act, i) {
@@ -305,32 +360,53 @@ function ddEditorHtml() {
 
 // ---------- rendering ----------
 
-function shotHtml(label, file, paneHtml) {
+const ICON_DOWNLOAD = '<svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2v8.5M4.5 7.5 8 11l3.5-3.5M2.5 13.5h11"/></svg>';
+const ICON_COPY = '<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><rect x="5.5" y="5.5" width="8" height="8" rx="1"/><path d="M10.5 5.5v-3h-8v8h3"/></svg>';
+
+function shotHtml(file, paneHtml) {
   return `<div class="shot">
-    <div class="shot-bar"><span>${esc(label)}</span>
-      <button data-export="png" data-file="${esc(file)}">PNG</button>
-      <button data-export="copy">Copy</button>
+    <div class="shot-tools">
       <span class="msg"></span>
+      <button data-export="png" data-file="${esc(file)}" title="Download this panel as PNG">${ICON_DOWNLOAD.replace(/"16"/g, '"14"')}</button>
+      <button data-export="copy" title="Copy this panel to the clipboard">${ICON_COPY}</button>
     </div>${paneHtml}</div>`;
+}
+
+const stackHtml = () => `<div class="stack${state.seq.frame ? ' framed' : ''}" data-theme="${esc(state.theme)}" style="grid-template-columns:repeat(${seqColumns()},max-content)">${state.seq.steps.map((_, i) => seqPaneHtml(i)).join('')}</div>`;
+
+// Exported pixel size of a node, as "W×H".
+function pixelSize(node) {
+  const r = node.getBoundingClientRect();
+  const k = Number(state.scale) || 1;
+  return `${Math.round(r.width * k)}×${Math.round(r.height * k)}`;
 }
 
 function renderPreview() {
   const actions = $('#preview-actions');
   const preview = $('#preview');
+  let size;
   if (state.mode === 'seq') {
-    actions.innerHTML = `
-      <button data-export="all" class="primary">Download every step</button>
-      <button data-export="stack">Download as one strip</button>
-      <span class="msg shot-bar"></span>`;
-    preview.style.cssText = `display:grid;grid-template-columns:repeat(${seqColumns()},max-content);gap:0 14px`;
+    const n = state.seq.steps.length;
+    preview.style.cssText = `display:grid;grid-template-columns:repeat(${seqColumns()},max-content);gap:14px`;
     preview.innerHTML = state.seq.steps
-      .map((_, i) => shotHtml(`Step ${i + 1}`, `booru-step-${String(i + 1).padStart(2, '0')}.png`, seqPaneHtml(i)))
+      .map((_, i) => shotHtml(`booru-step-${String(i + 1).padStart(2, '0')}.png`, seqPaneHtml(i)))
       .join('');
+    const stage = $('#stage');
+    stage.innerHTML = stackHtml();
+    size = pixelSize(stage.firstElementChild);
+    stage.innerHTML = '';
+    actions.innerHTML = `
+      <button data-export="stack" class="download">${ICON_DOWNLOAD}<span>Download strip</span><small>${size} PNG</small></button>
+      <button data-export="all">Each step separately (${n} ${n === 1 ? 'file' : 'files'})</button>`;
   } else {
-    actions.innerHTML = '';
     preview.style.cssText = '';
-    preview.innerHTML = shotHtml('Dropdown', 'booru-dropdown.png', ddPaneHtml());
+    preview.innerHTML = shotHtml('booru-dropdown.png', ddPaneHtml());
+    size = pixelSize(preview.querySelector('.pane'));
+    actions.innerHTML = `
+      <button data-export="main" data-file="booru-dropdown.png" class="download">${ICON_DOWNLOAD}<span>Download PNG</span><small>${size}</small></button>
+      <button data-export="main-copy">Copy image</button>`;
   }
+  actions.insertAdjacentHTML('beforeend', '<button data-export="link" title="Copy a link that restores this exact setup">Copy link</button><span class="msg"></span>');
 }
 
 function renderEditor() {
@@ -376,34 +452,43 @@ function flash(el, text, isError) {
 async function handleExport(btn) {
   const kind = btn.dataset.export;
   const msg = btn.parentElement.querySelector('.msg');
+  const copyImage = async (blob) => {
+    await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+    flash(msg, 'Copied');
+  };
   try {
     if (kind === 'png' || kind === 'copy') {
       const blob = await toBlob(btn.closest('.shot').querySelector('.pane'));
-      if (kind === 'png') {
-        download(blob, btn.dataset.file);
-      } else {
-        await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
-        flash(msg, 'Copied');
-      }
+      if (kind === 'copy') await copyImage(blob);
+      else { download(blob, btn.dataset.file); flash(msg, 'Saved'); }
+    } else if (kind === 'main' || kind === 'main-copy') {
+      const blob = await toBlob($('#preview .pane'));
+      if (kind === 'main-copy') await copyImage(blob);
+      else { download(blob, btn.dataset.file); flash(msg, 'Saved'); }
     } else if (kind === 'all') {
       const shots = [...document.querySelectorAll('#preview .shot')];
       for (const shot of shots) {
         download(await toBlob(shot.querySelector('.pane')), shot.querySelector('[data-file]').dataset.file);
         await new Promise((r) => setTimeout(r, 150)); // browsers drop downloads fired in the same tick
       }
-      flash(msg, `${shots.length} files`);
+      flash(msg, `Saved ${shots.length} files`);
     } else if (kind === 'stack') {
       const stage = $('#stage');
-      stage.innerHTML = `<div class="stack${state.seq.frame ? ' framed' : ''}" data-theme="${esc(state.theme)}" style="grid-template-columns:repeat(${seqColumns()},max-content)">${state.seq.steps.map((_, i) => seqPaneHtml(i)).join('')}</div>`;
+      stage.innerHTML = stackHtml();
       try {
         download(await toBlob(stage.firstElementChild), 'booru-sequence.png');
+        flash(msg, 'Saved');
       } finally {
         stage.innerHTML = '';
       }
+    } else if (kind === 'link') {
+      writeHash();
+      await navigator.clipboard.writeText(location.href);
+      flash(msg, 'Link copied');
     }
   } catch (err) {
     console.error(err);
-    flash(msg, `Export failed: ${err.message}`, true);
+    flash(msg, `Failed: ${err.message}`, true);
   }
 }
 
@@ -436,6 +521,17 @@ document.addEventListener('click', (e) => {
     return;
   }
   save();
+  renderAll();
+});
+
+// A pasted or edited link in the same tab restores its state.
+window.addEventListener('hashchange', () => {
+  if (location.hash === lastHash) return;
+  const fromUrl = readHash();
+  if (!fromUrl) return;
+  state = normalize(fromUrl);
+  lastHash = location.hash;
+  try { localStorage.setItem(STORE_KEY, JSON.stringify(state)); } catch { /* ignore */ }
   renderAll();
 });
 

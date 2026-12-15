@@ -30,14 +30,26 @@ textarea { width: 100%; resize: vertical; font-family: ui-monospace, Menlo, Cons
 .modes button { border-radius: 0; }
 .modes button:first-child { border-radius: 4px 0 0 4px; }
 .modes button:last-child { border-radius: 0 4px 4px 0; border-left: 0; }
-.modes button.on { background: #2f6fde; border-color: #2f6fde; color: #fff; }
+.modes button.on { background: #4a5263; border-color: #5a6375; color: #fff; }
 .globals { display: flex; gap: 12px; align-items: center; margin-left: auto; flex-wrap: wrap; }
 .globals label { display: flex; gap: 6px; align-items: center; color: #9aa1ae; }
 
 main { flex: 1; display: flex; min-height: 0; }
 .editor { width: 400px; flex: none; overflow: auto; padding: 12px 14px; border-right: 1px solid #2a2f3a; }
-.preview { flex: 1; overflow: auto; padding: 12px 18px 40px; background: #22252d; }
-.preview-actions { display: flex; gap: 8px; margin-bottom: 12px; }
+.preview { flex: 1; overflow: auto; padding: 0 18px 40px; background: #22252d; }
+.preview-actions {
+  position: sticky; top: 0; z-index: 5; display: flex; flex-wrap: wrap; gap: 8px; align-items: center;
+  margin: 0 -18px 14px; padding: 10px 18px; background: #22252d; border-bottom: 1px solid #2f3542;
+}
+.preview-actions .msg { color: #6fcf97; }
+/* The one filled accent button in the app. */
+button.download {
+  display: inline-flex; align-items: center; gap: 8px; padding: 8px 16px;
+  background: #2f6fde; border-color: #2f6fde; color: #fff; font-size: 14px; font-weight: 600;
+  box-shadow: 0 2px 8px rgba(47,111,222,.45);
+}
+button.download:hover { background: #4381f2; border-color: #4381f2; }
+button.download small { font-weight: 400; font-size: 12px; opacity: .8; padding-left: 8px; border-left: 1px solid rgba(255,255,255,.35); }
 
 .editor h2 { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: #8a91a0; margin: 14px 0 6px; }
 .editor h2:first-child { margin-top: 0; }
@@ -55,10 +67,17 @@ main { flex: 1; display: flex; min-height: 0; }
 .step-row input.q { flex: 1; min-width: 0; font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 12px; }
 .step-row input.c { width: 96px; }
 
-.shot { margin-bottom: 18px; }
-.shot-bar { display: flex; gap: 6px; align-items: center; margin-bottom: 5px; color: #8a91a0; font-size: 12px; }
-.shot-bar button { padding: 1px 8px; font-size: 12px; }
-.shot-bar .msg { color: #6fcf97; }
+.shot { position: relative; width: max-content; }
+.shot-tools {
+  position: absolute; top: 8px; right: 8px; z-index: 2; display: flex; gap: 4px; align-items: center;
+  opacity: 0; transition: opacity .12s;
+}
+.shot:hover .shot-tools, .shot-tools:focus-within { opacity: 1; }
+@media (hover: none) { .shot-tools { opacity: 1; } }
+.shot-tools button { display: flex; padding: 5px 7px; background: #2b303b; color: #fff; box-shadow: 0 1px 4px rgba(0,0,0,.4); }
+.shot-tools button:hover { background: #2f6fde; border-color: #2f6fde; }
+.shot-tools .msg { font-size: 12px; color: #fff; background: #1f8a4c; border-radius: 3px; padding: 2px 6px; }
+.shot-tools .msg:empty { display: none; }
 #stage { position: fixed; left: -100000px; top: 0; }
 #stage .stack { display: grid; background: #fff; }
 #stage .stack[data-theme=dark] { background: #1e1e2c; }
