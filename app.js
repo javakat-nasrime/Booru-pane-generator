@@ -8,6 +8,7 @@ const DEFAULTS = {
   theme: 'light',
   width: 620,
   scale: 2,
+  heading: true,
   seq: {
     perPage: 20,
     showLabel: true,
@@ -79,11 +80,20 @@ function parseCount(text) {
   return Math.round(parseFloat(m[1]) * mult);
 }
 
+// Same rounding as Danbooru's humanized_number helper.
 function compact(n) {
-  if (n >= 1e6) return (n / 1e6).toFixed(n >= 1e7 ? 0 : 1).replace(/\.0$/, '') + 'M';
-  if (n >= 1e3) return (n / 1e3).toFixed(n >= 1e4 ? 0 : 1).replace(/\.0$/, '') + 'k';
+  if (n >= 1e6) return (n / 1e6).toFixed(1) + 'M';
+  if (n >= 1e4) return Math.floor(n / 1e3) + 'k';
+  if (n >= 1e3) return (n / 1e3).toFixed(1) + 'k';
   return String(n);
 }
+
+const ICON_SEARCH = '<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><circle cx="6.5" cy="6.5" r="4.8"/><path d="M10.3 10.3 14.6 14.6"/></svg>';
+const chevron = (d) => `<svg viewBox="0 0 10 16" width="7" height="12" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="${d}"/></svg>`;
+const ICON_PREV = chevron('M8 2 2 8l6 6');
+const ICON_NEXT = chevron('M2 2l6 6-6 6');
+const headingHtml = () => (state.heading ? '<div class="h2">Search</div>' : '');
+const GO = `<div class="go">${ICON_SEARCH}</div>`;
 
 function getPath(path) {
   return path.split('.').reduce((o, k) => o[k], state);
@@ -116,7 +126,7 @@ function pagerHtml(pages) {
   for (let p = 1; p <= head; p++) nums.push(`<span class="${p === 1 ? 'cur' : ''}">${p}</span>`);
   if (pages > head + 1) nums.push('<span class="off">…</span>');
   if (pages > head) nums.push(`<span>${fmt(pages)}</span>`);
-  return `<div class="pager"><span class="off">&lt;</span>${nums.join('')}<span>&gt;</span></div>`;
+  return `<div class="pager"><span class="off">${ICON_PREV}</span>${nums.join('')}<span>${ICON_NEXT}</span></div>`;
 }
 
 function seqPaneHtml(i) {
@@ -170,7 +180,8 @@ function seqPaneHtml(i) {
 
   return `<div class="pane" data-theme="${esc(state.theme)}" style="width:${Number(state.width)}px">
     ${o.showLabel ? `<div class="step-label">Step ${i + 1} of ${o.steps.length}</div>` : ''}
-    <div class="bar"><div class="input${o.wrap ? '' : ' nowrap'}">${bar}</div><div class="go">Search</div></div>
+    ${headingHtml()}
+    <div class="bar"><div class="input${o.wrap ? '' : ' nowrap'}">${bar}</div>${GO}</div>
     ${changes}${results}
   </div>`;
 }
@@ -247,22 +258,24 @@ function ddPaneHtml() {
   const input = text || caret ? text + caret : '<span class="ph">Search</span>';
 
   const rows = items.map((it, k) => {
-    let name = esc(it.name);
+    const label = it.name.replace(/_/g, ' ');
+    let name = esc(label);
     const at = needle ? it.name.toLowerCase().indexOf(needle) : -1;
     if (o.bold && at >= 0) {
-      name = esc(it.name.slice(0, at)) + '<b>' + esc(it.name.slice(at, at + needle.length)) + '</b>' + esc(it.name.slice(at + needle.length));
+      name = esc(label.slice(0, at)) + '<b>' + esc(label.slice(at, at + needle.length)) + '</b>' + esc(label.slice(at + needle.length));
     }
     const n = it.count === null ? '' : `<span class="n">${o.compact ? compact(it.count) : fmt(it.count)}</span>`;
     return `<div class="dd-row${k + 1 === Number(o.selected) ? ' sel' : ''}"><span class="name cat-${it.category}">${name}</span>${n}</div>`;
   }).join('');
 
   return `<div class="pane" data-theme="${esc(state.theme)}" style="width:${Number(state.width)}px">
+    ${headingHtml()}
     <div class="bar">
       <div class="dd-wrap" style="flex:1;min-width:0">
         <div class="input nowrap">${input}</div>
         ${rows ? `<div class="dd">${rows}</div>` : ''}
       </div>
-      <div class="go">Search</div>
+      ${GO}
     </div>
   </div>`;
 }
@@ -273,7 +286,7 @@ function ddEditorHtml() {
   return `
     <h2>Display</h2>
     <div class="opts">
-      ${check('compact', 'Compact counts (2.1M)')}
+      ${check('compact', 'Short counts (2.1M)')}
       ${check('bold', 'Bold the typed part')}
       ${check('caret', 'Text caret')}
       <label>Highlighted row <input type="number" data-path="dd.selected" min="0" value="${Number(o.selected)}"></label>
@@ -319,7 +332,10 @@ function renderPreview() {
 function renderEditor() {
   $('#editor').innerHTML = state.mode === 'seq' ? seqEditorHtml() : ddEditorHtml();
   for (const b of document.querySelectorAll('#modes button')) b.classList.toggle('on', b.dataset.mode === state.mode);
-  for (const el of document.querySelectorAll('.globals [data-path]')) el.value = getPath(el.dataset.path);
+  for (const el of document.querySelectorAll('.globals [data-path]')) {
+    if (el.type === 'checkbox') el.checked = getPath(el.dataset.path);
+    else el.value = getPath(el.dataset.path);
+  }
 }
 
 function renderAll() {

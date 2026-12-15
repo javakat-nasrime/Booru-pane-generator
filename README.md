@@ -1,6 +1,6 @@
 # Booru pane generator
 
-Generates cropped, screenshot-style images of a booru search bar and its results. Static site, no build step: open `index.html` or serve the directory.
+Generates cropped, screenshot-style images of a Danbooru-style search bar and its results. Fonts, sizes and colours follow Danbooru's open-source stylesheet. Static site, no build step: open `index.html` or serve the directory.
 
 ## Modes
 
