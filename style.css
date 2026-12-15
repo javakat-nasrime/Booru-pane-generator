@@ -42,6 +42,8 @@ main { flex: 1; display: flex; min-height: 0; }
   margin: 0 -18px 14px; padding: 10px 18px; background: #22252d; border-bottom: 1px solid #2f3542;
 }
 .preview-actions .msg { color: #6fcf97; }
+.preview-actions button small { opacity: .7; }
+.editor input[type=color] { width: 36px; height: 24px; padding: 1px 2px; background: #0f1115; border: 1px solid #343a47; border-radius: 4px; }
 /* The one filled accent button in the app. */
 button.download {
   display: inline-flex; align-items: center; gap: 8px; padding: 8px 16px;
@@ -79,9 +81,12 @@ button.download small { font-weight: 400; font-size: 12px; opacity: .8; padding-
 .shot-tools .msg { font-size: 12px; color: #fff; background: #1f8a4c; border-radius: 3px; padding: 2px 6px; }
 .shot-tools .msg:empty { display: none; }
 #stage { position: fixed; left: -100000px; top: 0; }
-#stage .stack { display: grid; background: #fff; }
-#stage .stack[data-theme=dark] { background: #1e1e2c; }
-#stage .stack.framed { gap: 12px; padding: 12px; }
+/* A strip of panels; the background shows in gutters and empty grid cells. */
+.strip { display: grid; width: max-content; }
+.strip.framed { gap: 12px; padding: 12px; }
+/* Panels in one row share a height; the paginator sits at the bottom. */
+.strip > .shot { display: flex; flex-direction: column; }
+.strip > .shot > .pane { flex: 1; }
 
 /* ---------- pane: the part that gets exported ----------
    Fonts, sizes and colours follow Danbooru's stylesheet (light and dark themes). */
@@ -95,7 +100,7 @@ button.download small { font-weight: 400; font-size: 12px; opacity: .8; padding-
   --c-character: #00ab2c; --c-meta: #fd9200;
   background: var(--bg); color: var(--fg);
   font: 14px/1.25 Verdana, "DejaVu Sans", Helvetica, sans-serif;
-  padding: 12px 14px; display: block;
+  padding: 12px 14px; display: flex; flex-direction: column;
 }
 .pane[data-theme=dark] {
   --frame: #d1d1da; --bg: #1e1e2c; --fg: #d1d1da; --muted: #9192a7; --link: #009be6;
@@ -117,7 +122,7 @@ button.download small { font-weight: 400; font-size: 12px; opacity: .8; padding-
 .pane .input.nowrap { white-space: pre; overflow: hidden; }
 .pane .input .ph { color: var(--muted); }
 .pane .go {
-  flex: none; height: 24px; padding: 0 6px; display: flex; align-items: center;
+  flex: none; width: 28px; min-height: 24px; display: flex; align-items: center; justify-content: center;
   background: var(--btn-bg); color: var(--btn-fg); border: 1px solid var(--btn-border); border-left: none;
 }
 /* Wrap long queries between tags only, never inside a tag. */
@@ -140,12 +145,12 @@ button.download small { font-weight: 400; font-size: 12px; opacity: .8; padding-
 .pane .thumbs { display: flex; gap: 8px; margin-top: 10px; overflow: hidden; }
 .pane .thumbs div { flex: 1; min-width: 0; aspect-ratio: 1; background: var(--thumb); border-radius: 3px; }
 .pane .none { margin-top: 10px; }
-.pane .pager { display: flex; justify-content: center; align-items: center; gap: 8px; margin-top: 16px; }
+.pane .pager { display: flex; justify-content: center; align-items: center; gap: 8px; margin-top: auto; padding-top: 16px; }
 .pane .pager span { padding: 4px 12px; color: var(--link); display: flex; align-items: center; min-height: 26px; }
 .pane .pager .cur { color: var(--fg); font-weight: bold; }
 .pane .pager .off { color: var(--muted); }
 
-.pane .dd { background: var(--bg); border: 1px solid var(--menu-border); }
+.pane .dd { margin-right: 28px; background: var(--bg); border: 1px solid var(--menu-border); }
 .pane .dd-row { display: flex; align-items: center; padding: 4px; line-height: 1; }
 .pane .dd-row.sel { background: var(--sel); }
 .pane .dd-row .name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 1.15; }

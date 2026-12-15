@@ -12,6 +12,7 @@ const DEFAULTS = {
   seq: {
     perPage: 20,
     frame: true,
+    gutter: '', // strip background; empty = theme default
     columns: 1,
     showChanges: true,
     highlight: true,
@@ -87,6 +88,7 @@ function normalize(saved) {
   base.scale = clamp(base.scale, 1, 3, DEFAULTS.scale);
   base.seq.thumbs = clamp(base.seq.thumbs, 0, 12, DEFAULTS.seq.thumbs);
   base.seq.columns = clamp(base.seq.columns, 1, 6, DEFAULTS.seq.columns);
+  if (!/^#[0-9a-f]{6}$/i.test(base.seq.gutter)) base.seq.gutter = '';
   const steps = Array.isArray(saved.seq?.steps) ? saved.seq.steps : [];
   const clean = steps.slice(0, 100)
     .filter((st) => st && typeof st === 'object')
@@ -223,9 +225,10 @@ function seqPaneHtml(i) {
     if (count === 0) {
       results += '<div class="none">No posts found.</div>';
     } else {
-      const n = Math.min(count, perPage, Math.max(0, Number(o.thumbs) || 0));
+      const maxThumbs = Math.min(12, Math.max(0, Math.round(Number(o.thumbs)) || 0));
+      const n = Math.min(count, perPage, maxThumbs);
       if (n > 0) {
-        const slots = Math.max(n, Number(o.thumbs));
+        const slots = maxThumbs;
         const cells = Array.from({ length: slots }, (_, k) => `<div${k >= n ? ' style="visibility:hidden"' : ''}></div>`);
         results += `<div class="thumbs">${cells.join('')}</div>`;
       }
@@ -233,13 +236,16 @@ function seqPaneHtml(i) {
     }
   }
 
-  return `<div class="pane${o.frame ? ' framed' : ''}" data-theme="${esc(state.theme)}" style="width:${Number(state.width)}px">
+  return `<div class="pane${o.frame ? ' framed' : ''}" data-theme="${esc(state.theme)}" style="width:${paneWidth()}px">
     ${headingHtml()}
     <div class="bar"><div class="input${o.wrap ? '' : ' nowrap'}">${bar}</div>${GO}</div>
     ${changes}${results}
   </div>`;
 }
 
+const GUTTER_DEFAULT = { light: '#d1d1da', dark: '#111118' };
+const gutterColor = () => state.seq.gutter || GUTTER_DEFAULT[state.theme] || GUTTER_DEFAULT.light;
+const paneWidth = () => Math.min(1600, Math.max(280, Number(state.width) || DEFAULTS.width));
 const seqColumns = () => Math.min(6, Math.max(1, Math.round(Number(state.seq.columns)) || 1));
 
 function seqEditorHtml() {
@@ -270,6 +276,8 @@ function seqEditorHtml() {
       ${check('showPager', 'Paginator')}
       ${check('wrap', 'Wrap long queries')}
       <label>Thumbnails <input type="number" data-path="seq.thumbs" min="0" max="12" value="${Number(o.thumbs)}"></label>
+      <label>Strip background <input type="color" data-path="seq.gutter" value="${gutterColor()}">
+        <button data-act="gutter-reset" title="Use the theme's default"${o.gutter ? '' : ' disabled'}>Default</button></label>
       <label>Columns <input type="number" data-path="seq.columns" min="1" max="6" value="${Number(o.columns)}"></label>
       <label>Posts per page <input type="number" data-path="seq.perPage" min="1" value="${Number(o.perPage)}"></label>
     </div>
@@ -281,6 +289,7 @@ function seqEditorHtml() {
 
 function seqAction(act, i) {
   const steps = state.seq.steps;
+  if (act === 'gutter-reset') state.seq.gutter = '';
   if (act === 'add') steps.push({ ...steps[steps.length - 1] });
   if (act === 'dup') steps.splice(i + 1, 0, { ...steps[i] });
   if (act === 'del' && steps.length > 1) steps.splice(i, 1);
@@ -325,15 +334,10 @@ function ddPaneHtml() {
     return `<div class="dd-row${k + 1 === Number(o.selected) ? ' sel' : ''}"><span class="name cat-${it.category}">${name}</span>${n}</div>`;
   }).join('');
 
-  return `<div class="pane" data-theme="${esc(state.theme)}" style="width:${Number(state.width)}px">
+  return `<div class="pane" data-theme="${esc(state.theme)}" style="width:${paneWidth()}px">
     ${headingHtml()}
-    <div class="bar">
-      <div class="dd-wrap" style="flex:1;min-width:0">
-        <div class="input nowrap">${input}</div>
-        ${rows ? `<div class="dd">${rows}</div>` : ''}
-      </div>
-      ${GO}
-    </div>
+    <div class="bar"><div class="input nowrap">${input}</div>${GO}</div>
+    ${rows ? `<div class="dd">${rows}</div>` : ''}
   </div>`;
 }
 
@@ -372,7 +376,8 @@ function shotHtml(file, paneHtml) {
     </div>${paneHtml}</div>`;
 }
 
-const stackHtml = () => `<div class="stack${state.seq.frame ? ' framed' : ''}" data-theme="${esc(state.theme)}" style="grid-template-columns:repeat(${seqColumns()},max-content)">${state.seq.steps.map((_, i) => seqPaneHtml(i)).join('')}</div>`;
+const stripOpen = () => `<div class="strip${state.seq.frame ? ' framed' : ''}" style="grid-template-columns:repeat(${seqColumns()},max-content);background:${gutterColor()}">`;
+const stackHtml = () => `${stripOpen()}${state.seq.steps.map((_, i) => seqPaneHtml(i)).join('')}</div>`;
 
 // Exported pixel size of a node, as "W×H".
 function pixelSize(node) {
@@ -381,25 +386,25 @@ function pixelSize(node) {
   return `${Math.round(r.width * k)}×${Math.round(r.height * k)}`;
 }
 
+const stepFile = (i) => `booru-step-${String(i + 1).padStart(2, '0')}.png`;
+
 function renderPreview() {
   const actions = $('#preview-actions');
   const preview = $('#preview');
   let size;
   if (state.mode === 'seq') {
     const n = state.seq.steps.length;
-    preview.style.cssText = `display:grid;grid-template-columns:repeat(${seqColumns()},max-content);gap:14px`;
-    preview.innerHTML = state.seq.steps
-      .map((_, i) => shotHtml(`booru-step-${String(i + 1).padStart(2, '0')}.png`, seqPaneHtml(i)))
-      .join('');
+    preview.innerHTML = stripOpen() + state.seq.steps
+      .map((_, i) => shotHtml(stepFile(i), seqPaneHtml(i)))
+      .join('') + '</div>';
     const stage = $('#stage');
     stage.innerHTML = stackHtml();
     size = pixelSize(stage.firstElementChild);
     stage.innerHTML = '';
     actions.innerHTML = `
       <button data-export="stack" class="download">${ICON_DOWNLOAD}<span>Download strip</span><small>${size} PNG</small></button>
-      <button data-export="all">Each step separately (${n} ${n === 1 ? 'file' : 'files'})</button>`;
+      <button data-export="zip">All steps as ZIP <small>${n} PNG${n === 1 ? '' : 's'}</small></button>`;
   } else {
-    preview.style.cssText = '';
     preview.innerHTML = shotHtml('booru-dropdown.png', ddPaneHtml());
     size = pixelSize(preview.querySelector('.pane'));
     actions.innerHTML = `
@@ -449,6 +454,70 @@ function flash(el, text, isError) {
   el._t = setTimeout(() => { el.textContent = ''; }, 2500);
 }
 
+// Minimal ZIP writer (stored, no compression: PNG data is already compressed).
+const CRC_TABLE = (() => {
+  const t = new Uint32Array(256);
+  for (let n = 0; n < 256; n++) {
+    let c = n;
+    for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    t[n] = c >>> 0;
+  }
+  return t;
+})();
+
+function crc32(bytes) {
+  let c = 0xffffffff;
+  for (let i = 0; i < bytes.length; i++) c = CRC_TABLE[(c ^ bytes[i]) & 0xff] ^ (c >>> 8);
+  return (c ^ 0xffffffff) >>> 0;
+}
+
+function zipStore(files) {
+  const d = new Date();
+  const time = (d.getHours() << 11) | (d.getMinutes() << 5) | (d.getSeconds() >> 1);
+  const date = ((d.getFullYear() - 1980) << 9) | ((d.getMonth() + 1) << 5) | d.getDate();
+  const parts = [];
+  const central = [];
+  let offset = 0;
+  for (const f of files) {
+    const name = new TextEncoder().encode(f.name);
+    const crc = crc32(f.bytes);
+    const size = f.bytes.length;
+    const local = new DataView(new ArrayBuffer(30));
+    local.setUint32(0, 0x04034b50, true);
+    local.setUint16(4, 20, true);
+    local.setUint16(6, 0x0800, true); // UTF-8 names
+    local.setUint16(10, time, true);
+    local.setUint16(12, date, true);
+    local.setUint32(14, crc, true);
+    local.setUint32(18, size, true);
+    local.setUint32(22, size, true);
+    local.setUint16(26, name.length, true);
+    parts.push(local, name, f.bytes);
+    const cd = new DataView(new ArrayBuffer(46));
+    cd.setUint32(0, 0x02014b50, true);
+    cd.setUint16(4, 20, true);
+    cd.setUint16(6, 20, true);
+    cd.setUint16(8, 0x0800, true);
+    cd.setUint16(12, time, true);
+    cd.setUint16(14, date, true);
+    cd.setUint32(16, crc, true);
+    cd.setUint32(20, size, true);
+    cd.setUint32(24, size, true);
+    cd.setUint16(28, name.length, true);
+    cd.setUint32(42, offset, true);
+    central.push(cd, name);
+    offset += 30 + name.length + size;
+  }
+  const cdSize = central.reduce((sum, p) => sum + p.byteLength, 0);
+  const end = new DataView(new ArrayBuffer(22));
+  end.setUint32(0, 0x06054b50, true);
+  end.setUint16(8, files.length, true);
+  end.setUint16(10, files.length, true);
+  end.setUint32(12, cdSize, true);
+  end.setUint32(16, offset, true);
+  return new Blob([...parts, ...central, end], { type: 'application/zip' });
+}
+
 async function handleExport(btn) {
   const kind = btn.dataset.export;
   const msg = btn.parentElement.querySelector('.msg');
@@ -465,18 +534,24 @@ async function handleExport(btn) {
       const blob = await toBlob($('#preview .pane'));
       if (kind === 'main-copy') await copyImage(blob);
       else { download(blob, btn.dataset.file); flash(msg, 'Saved'); }
-    } else if (kind === 'all') {
-      const shots = [...document.querySelectorAll('#preview .shot')];
-      for (const shot of shots) {
-        download(await toBlob(shot.querySelector('.pane')), shot.querySelector('[data-file]').dataset.file);
-        await new Promise((r) => setTimeout(r, 150)); // browsers drop downloads fired in the same tick
+    } else if (kind === 'zip') {
+      btn.disabled = true;
+      try {
+        const files = [];
+        for (const [i, pane] of [...document.querySelectorAll('#preview .pane')].entries()) {
+          flash(msg, `Rendering ${i + 1}/${state.seq.steps.length}…`);
+          files.push({ name: stepFile(i), bytes: new Uint8Array(await (await toBlob(pane)).arrayBuffer()) });
+        }
+        download(zipStore(files), 'booru-steps.zip');
+        flash(msg, 'Saved');
+      } finally {
+        btn.disabled = false;
       }
-      flash(msg, `Saved ${shots.length} files`);
     } else if (kind === 'stack') {
       const stage = $('#stage');
       stage.innerHTML = stackHtml();
       try {
-        download(await toBlob(stage.firstElementChild), 'booru-sequence.png');
+        download(await toBlob(stage.firstElementChild), 'booru-strip.png');
         flash(msg, 'Saved');
       } finally {
         stage.innerHTML = '';
