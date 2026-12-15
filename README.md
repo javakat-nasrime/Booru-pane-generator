@@ -1,10 +1,10 @@
 # Booru pane generator
 
-Works on phones (Edit / Preview views with a bottom download bar; on touch devices Download opens the share sheet where supported). Generates cropped, screenshot-style images of a Danbooru-style search bar and its results. Fonts, sizes and colours follow Danbooru's open-source stylesheet. Static site, no build step: open `index.html` or serve the directory.
+Generates cropped, screenshot-style images of a Danbooru-style search bar and its results. Fonts, sizes and colours follow Danbooru's open-source stylesheet. Static site, no build step: open `index.html` or serve the directory. Works on phones: Edit and Preview views with a bottom download bar; on touch devices Download opens the share sheet where supported.
 
 ## Modes
 
-**Search sequence** — a list of steps, each with the full query and a result count. Every step renders as its own pane. Panes are framed like comic-strip panels. A step can change any number of tags; tags added since the previous step are highlighted in the bar and listed as chips (`Added`, `Excluded` for `-tag`, `Removed`). The result line shows the count, the delta from the previous step, and the page count. Export one step, all steps as a ZIP of PNGs, or all steps as one strip PNG (column count and strip background colour are configurable).
+**Search sequence** — a list of steps, each with the tags it changes and a result count. `tag` adds a tag, `-tag` excludes it, `!tag` removes it from the query (`!-tag` removes an exclusion); adding `tag` replaces `-tag` and vice versa. Tags carried over from the previous step are shown under each step and can be tapped to remove. Every step renders as its own pane. Panes are framed like comic-strip panels. A step can change any number of tags; tags added since the previous step are highlighted in the bar and listed as chips (`Added`, `Excluded` for `-tag`, `Removed`). The result line shows the count, the delta from the previous step, and the page count. Export one step, all steps as a ZIP of PNGs, or all steps as one strip PNG (column count and strip background colour are configurable).
 
 **Tag dropdown** — a search bar with an autocomplete list. Enter suggestions one per line as `tag_name count [category]`; the category (`general`, `artist`, `copyright`, `character`, `meta`) sets the tag colour, and the typed part of each tag is bolded.
 

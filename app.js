@@ -21,10 +21,11 @@ const DEFAULTS = {
     wrap: true,
     thumbs: 6,
     steps: [
-      { query: '1girl', count: '6,900,000' },
-      { query: '1girl blue_eyes', count: '1,950,000' },
-      { query: '1girl blue_eyes silver_hair long_hair -hat', count: '88,200' },
-      { query: '1girl blue_eyes silver_hair -solo -monochrome', count: '19,600' },
+      // Each step lists only what changes: `tag` adds, `-tag` excludes, `!tag` removes.
+      { changes: '1girl', count: '6,900,000' },
+      { changes: 'blue_eyes', count: '1,950,000' },
+      { changes: 'silver_hair long_hair -hat', count: '88,200' },
+      { changes: '-solo -monochrome !long_hair !-hat', count: '19,600' },
     ],
   },
   dd: {
@@ -90,9 +91,23 @@ function normalize(saved) {
   base.seq.columns = clamp(base.seq.columns, 1, 6, DEFAULTS.seq.columns);
   if (!/^#[0-9a-f]{6}$/i.test(base.seq.gutter)) base.seq.gutter = '';
   const steps = Array.isArray(saved.seq?.steps) ? saved.seq.steps : [];
+  let prev = []; // full query of the previous step, for converting old-format steps
   const clean = steps.slice(0, 100)
     .filter((st) => st && typeof st === 'object')
-    .map((st) => ({ query: String(st.query ?? ''), count: String(st.count ?? '') }));
+    .map((st) => {
+      let changes = typeof st.changes === 'string' ? st.changes : null;
+      if (changes === null) {
+        // Links made before steps held only changes stored each step's full query.
+        const q = tokens(String(st.query ?? ''));
+        const added = q.filter((t) => !prev.includes(t));
+        const flip = (t) => (t.startsWith('-') ? t.slice(1) : '-' + t);
+        // A tag whose opposite was added is already dropped by that addition.
+        const removed = prev.filter((t) => !q.includes(t) && !added.includes(flip(t)));
+        changes = [...added, ...removed.map((t) => '!' + t)].join(' ');
+      }
+      prev = applyChanges(prev, changes);
+      return { changes, count: String(st.count ?? '') };
+    });
   if (clean.length) base.seq.steps = clean;
   return base;
 }
@@ -126,7 +141,10 @@ function save() {
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const tokens = (q) => q.trim().split(/\s+/).filter(Boolean);
+// A function declaration (hoisted): normalize() uses it while the initial state loads.
+function tokens(q) {
+  return String(q).trim().split(/\s+/).filter(Boolean);
+}
 const fmt = (n) => n.toLocaleString('en-US');
 
 // Accepts "12,340", "12340", "2.1M", "118k". Returns null if not a number.
@@ -164,9 +182,41 @@ function setPath(path, value) {
 
 // ---------- sequence mode ----------
 
-function diffStep(i) {
-  const cur = tokens(state.seq.steps[i].query);
-  const prev = i > 0 ? tokens(state.seq.steps[i - 1].query) : [];
+// Apply one step's changes to the previous query's tags.
+//   tag   adds it (and drops -tag if present)
+//   -tag  excludes it (and drops tag if present)
+//   !tag  removes tag from the query; !-tag removes the exclusion
+function applyChanges(prevTags, changes) {
+  const out = [...prevTags];
+  const drop = (t) => {
+    const k = out.indexOf(t);
+    if (k >= 0) out.splice(k, 1);
+  };
+  for (const t of tokens(changes)) {
+    if (t.startsWith('!') && t.length > 1) {
+      drop(t.slice(1));
+      continue;
+    }
+    if (t.length > 1) drop(t.startsWith('-') ? t.slice(1) : '-' + t);
+    if (!out.includes(t)) out.push(t);
+  }
+  return out;
+}
+
+// Full query (as tags) at every step.
+function stepQueries() {
+  const result = [];
+  let cur = [];
+  for (const st of state.seq.steps) {
+    cur = applyChanges(cur, st.changes);
+    result.push(cur);
+  }
+  return result;
+}
+
+function diffStep(i, queries = stepQueries()) {
+  const cur = queries[i];
+  const prev = i > 0 ? queries[i - 1] : [];
   const prevSet = new Set(prev);
   const curSet = new Set(cur);
   return {
@@ -248,6 +298,22 @@ const gutterColor = () => state.seq.gutter || GUTTER_DEFAULT[state.theme] || GUT
 const paneWidth = () => Math.min(1600, Math.max(280, Number(state.width) || DEFAULTS.width));
 const seqColumns = () => Math.min(6, Math.max(1, Math.round(Number(state.seq.columns)) || 1));
 
+// The tags a step starts from, as tappable chips: tap to remove (or restore) one in this step.
+function inheritHtml(i, queries = stepQueries()) {
+  if (i === 0) return '';
+  const removing = new Set(tokens(state.seq.steps[i].changes).filter((t) => t.startsWith('!')).map((t) => t.slice(1)));
+  const chips = queries[i - 1].map((t) => {
+    const off = removing.has(t);
+    return `<button class="tagchip${off ? ' off' : ''}${t.startsWith('-') ? ' neg' : ''}" data-act="toggle-remove" data-i="${i}" data-tag="${esc(t)}" title="${off ? 'Keep' : 'Remove'} ${esc(t)}">${esc(t)}<i>${off ? '↺' : '✕'}</i></button>`;
+  });
+  return chips.length ? chips.join('') : '<span class="none">No tags yet</span>';
+}
+
+function refreshInherit() {
+  const queries = stepQueries();
+  for (const el of document.querySelectorAll('.inherit[data-i]')) el.innerHTML = inheritHtml(Number(el.dataset.i), queries);
+}
+
 function appearanceHtml() {
   const opt = (v, label, cur) => `<option value="${v}"${String(cur) === String(v) ? ' selected' : ''}>${label}</option>`;
   return `
@@ -263,24 +329,26 @@ function appearanceHtml() {
 function seqEditorHtml() {
   const o = state.seq;
   const check = (key, label) => `<label><input type="checkbox" data-path="seq.${key}"${o[key] ? ' checked' : ''}> ${label}</label>`;
+  const queries = stepQueries();
   const steps = o.steps.map((s, i) => `
     <div class="step">
       <div class="step-head">
         <b>Step ${i + 1}</b>
         <button data-act="up" data-i="${i}" title="Move up"${i === 0 ? ' disabled' : ''}>↑</button>
         <button data-act="down" data-i="${i}" title="Move down"${i === o.steps.length - 1 ? ' disabled' : ''}>↓</button>
-        <button data-act="dup" data-i="${i}" title="Insert a copy after this step">⧉</button>
+        <button data-act="insert" data-i="${i}" title="Insert an empty step after this one">+</button>
         <button data-act="del" data-i="${i}" title="Delete"${o.steps.length === 1 ? ' disabled' : ''}>✕</button>
       </div>
       <div class="step-row">
-        <textarea class="q" rows="1" data-path="seq.steps.${i}.query" placeholder="tags  -excluded_tag" spellcheck="false" autocapitalize="none" autocorrect="off" enterkeyhint="done">${esc(s.query)}</textarea>
+        <textarea class="q" rows="1" data-path="seq.steps.${i}.changes" placeholder="${i === 0 ? 'starting tags' : 'tag  -excluded  !removed'}" spellcheck="false" autocapitalize="none" autocorrect="off" enterkeyhint="done">${esc(s.changes)}</textarea>
         <input class="c" type="text" inputmode="decimal" data-path="seq.steps.${i}.count" value="${esc(s.count)}" placeholder="posts" aria-label="Post count for step ${i + 1}">
       </div>
+      <div class="inherit" data-i="${i}">${inheritHtml(i, queries)}</div>
     </div>`).join('');
 
   return `
     <h2>Steps</h2>
-    <p class="hint">Each step is the full query for one panel; added, <code>-excluded</code> and removed tags are detected from the step before. Counts: <code>12,340</code>, <code>96k</code>, <code>2.1M</code>; empty hides results.</p>
+    <p class="hint">Write only what each step changes: <code>tag</code> adds, <code>-tag</code> excludes, <code>!tag</code> removes (or tap a tag under the step). Counts: <code>12,340</code>, <code>96k</code>, <code>2.1M</code>; empty hides results.</p>
     ${steps}
     <button data-act="add" class="add-step">+ Add step</button>
     <h2>Display</h2>
@@ -300,11 +368,18 @@ function seqEditorHtml() {
     ${appearanceHtml()}`;
 }
 
-function seqAction(act, i) {
+function seqAction(act, i, tag) {
   const steps = state.seq.steps;
+  if (act === 'toggle-remove') {
+    const list = tokens(steps[i].changes);
+    const k = list.indexOf('!' + tag);
+    if (k >= 0) list.splice(k, 1);
+    else list.push('!' + tag);
+    steps[i].changes = list.join(' ');
+  }
   if (act === 'gutter-reset') state.seq.gutter = '';
-  if (act === 'add') steps.push({ ...steps[steps.length - 1] });
-  if (act === 'dup') steps.splice(i + 1, 0, { ...steps[i] });
+  if (act === 'add') steps.push({ changes: '', count: steps[steps.length - 1]?.count ?? '' });
+  if (act === 'insert') steps.splice(i + 1, 0, { changes: '', count: steps[i].count });
   if (act === 'del' && steps.length > 1) steps.splice(i, 1);
   if (act === 'up' && i > 0) [steps[i - 1], steps[i]] = [steps[i], steps[i - 1]];
   if (act === 'down' && i < steps.length - 1) [steps[i + 1], steps[i]] = [steps[i], steps[i + 1]];
@@ -642,7 +717,10 @@ document.addEventListener('input', (e) => {
   let value = el.type === 'checkbox' ? el.checked : el.value;
   if (el.type === 'number' || 'num' in el.dataset) value = Number(value);
   setPath(el.dataset.path, value);
-  if (el.matches('textarea.q')) autosize(el);
+  if (el.matches('textarea.q')) {
+    autosize(el);
+    refreshInherit();
+  }
   save();
   renderPreview();
 });
@@ -677,7 +755,7 @@ document.addEventListener('click', (e) => {
   if (btn.dataset.mode) {
     state.mode = btn.dataset.mode;
   } else if (btn.dataset.act) {
-    seqAction(btn.dataset.act, Number(btn.dataset.i));
+    seqAction(btn.dataset.act, Number(btn.dataset.i), btn.dataset.tag);
   } else if (btn.dataset.export) {
     handleExport(btn);
     return;

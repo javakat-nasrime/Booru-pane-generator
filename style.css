@@ -70,6 +70,17 @@ button.download small { font-weight: 400; font-size: 12px; opacity: .8; padding-
   flex: 1; min-width: 0; resize: none; overflow: hidden; line-height: 1.4; min-height: 26px;
   font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 12px;
 }
+.inherit { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
+.inherit:empty { display: none; }
+.inherit .none { color: #7c8392; font-size: 12px; }
+.tagchip {
+  display: inline-flex; align-items: center; gap: 5px; padding: 1px 4px 1px 7px; border-radius: 10px;
+  font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 11px; background: #252a34; color: #b9bfcb;
+}
+.tagchip i { font-style: normal; opacity: .55; font-size: 10px; }
+.tagchip:hover i { opacity: 1; }
+.tagchip.neg { color: #ff9a96; }
+.tagchip.off { text-decoration: line-through; opacity: .55; }
 .add-step { width: 100%; padding: 6px; border-style: dashed; }
 .step-row input.c { width: 96px; }
 
@@ -203,6 +214,8 @@ button.download small { font-weight: 400; font-size: 12px; opacity: .8; padding-
   .step-row textarea.q { flex: none; min-height: 42px; padding: 8px; }
   .step-row input.c { width: 150px; }
   .add-step { min-height: 44px; }
+  .tagchip { min-height: 32px; font-size: 13px; padding: 2px 6px 2px 10px; border-radius: 16px; }
+  .tagchip i { font-size: 12px; }
 
   .preview-actions { margin: 0 -10px 10px; padding: 8px 10px; }
   .preview-actions .download { display: none; } /* it lives in the bottom bar */
