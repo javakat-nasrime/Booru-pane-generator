@@ -82,6 +82,12 @@ button.download small { font-weight: 400; font-size: 12px; opacity: .8; padding-
 .tagchip.neg { color: #ff9a96; }
 .tagchip.off { text-decoration: line-through; opacity: .55; }
 .add-step { width: 100%; padding: 6px; border-style: dashed; }
+.cats { display: flex; flex-direction: column; gap: 6px; }
+.cat-row { display: flex; gap: 6px; align-items: center; }
+.cat-row input[type=color] { width: 36px; height: 30px; padding: 2px; flex: none; }
+.cat-row input[type=text] { flex: 1; min-width: 0; }
+.cat-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
+.cat-actions button { padding: 6px 10px; }
 .step-row input.c { width: 96px; }
 
 .shot { position: relative; width: max-content; }
@@ -116,8 +122,6 @@ button.download small { font-weight: 400; font-size: 12px; opacity: .8; padding-
   --neg: #ed2426; --add-bg: #d9f5df; --add-fg: #006e19;
   --neg-bg: #ffe0e0; --neg-fg: #c00004; --rem-bg: #e8e8ec; --rem-fg: #5b5c79;
   --sel: #e1e8ff; --menu-border: #d1d1da; --thumb: #e8e8ec;
-  --c-general: #0075f8; --c-artist: #c00004; --c-copyright: #a800aa;
-  --c-character: #00ab2c; --c-meta: #fd9200;
   background: var(--bg); color: var(--fg);
   font: 14px/1.25 Verdana, "DejaVu Sans", Helvetica, sans-serif;
   padding: 12px 14px; display: flex; flex-direction: column;
@@ -128,8 +132,6 @@ button.download small { font-weight: 400; font-size: 12px; opacity: .8; padding-
   --neg: #ff8a8b; --add-bg: #1d5230; --add-fg: #93e49a;
   --neg-bg: #5c2329; --neg-fg: #ff8a8b; --rem-bg: #2c2d3f; --rem-fg: #ababbc;
   --sel: #3f4058; --menu-border: #9192a7; --thumb: #2c2d3f;
-  --c-general: #009be6; --c-artist: #ff8a8b; --c-copyright: #c797ff;
-  --c-character: #35c64a; --c-meta: #ead084;
 }
 .pane.framed { border: 2px solid var(--frame); }
 .pane .h2 { font: bold 16px/1.5 Tahoma, Verdana, "DejaVu Sans", Helvetica, sans-serif; }
@@ -178,11 +180,6 @@ button.download small { font-weight: 400; font-size: 12px; opacity: .8; padding-
 .pane .dd-row .name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 1.15; }
 .pane .dd-row .name b { font-weight: bold; }
 .pane .dd-row .n { color: var(--muted); margin-left: 1em; flex: none; }
-.pane .cat-general { color: var(--c-general); }
-.pane .cat-artist { color: var(--c-artist); }
-.pane .cat-copyright { color: var(--c-copyright); }
-.pane .cat-character { color: var(--c-character); }
-.pane .cat-meta { color: var(--c-meta); }
 
 /* ---------- phones and narrow windows ----------
    One view at a time (Edit or Preview), switched from a bottom bar that also holds Download. */

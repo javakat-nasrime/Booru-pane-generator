@@ -1,7 +1,13 @@
 'use strict';
 
 const STORE_KEY = 'booru-pane-generator:v1';
-const CATEGORIES = ['general', 'artist', 'copyright', 'character', 'meta'];
+// Danbooru's tag categories and colours (light and dark themes). A category's
+// colour '' means "Danbooru's colour for this name in the current theme".
+const BOORU_COLORS = {
+  light: { general: '#0075f8', artist: '#c00004', copyright: '#a800aa', character: '#00ab2c', meta: '#fd9200' },
+  dark: { general: '#009be6', artist: '#ff8a8b', copyright: '#c797ff', character: '#35c64a', meta: '#ead084' },
+};
+const BOORU_CATS = Object.keys(BOORU_COLORS.light).map((name) => ({ name, color: '' }));
 
 const DEFAULTS = {
   mode: 'seq',
@@ -36,6 +42,7 @@ const DEFAULTS = {
     compact: true,
     caret: true,
     bold: true,
+    cats: BOORU_CATS,
     items: [
       'blush 3.4M general',
       'blue_eyes 2.1M general',
@@ -93,6 +100,12 @@ function normalize(saved) {
   base.seq.thumbs = clamp(base.seq.thumbs, 0, 12, DEFAULTS.seq.thumbs);
   base.seq.columns = clamp(base.seq.columns, 1, 6, DEFAULTS.seq.columns);
   if (!/^#[0-9a-f]{6}$/i.test(base.seq.gutter)) base.seq.gutter = '';
+  if (Array.isArray(saved.dd?.cats)) {
+    const cats = saved.dd.cats.slice(0, 30)
+      .filter((c) => c && typeof c === 'object' && typeof c.name === 'string')
+      .map((c) => ({ name: catName(c.name), color: /^#[0-9a-f]{6}$/i.test(c.color) ? c.color.toLowerCase() : '' }));
+    if (cats.length) base.dd.cats = cats;
+  }
   const steps = Array.isArray(saved.seq?.steps) ? saved.seq.steps : [];
   let prev = []; // full query of the previous step, for converting old-format steps
   const clean = steps.slice(0, 100)
@@ -392,6 +405,13 @@ function seqAction(act, i, tag) {
     steps[i].changes = list.join(' ');
   }
   if (act === 'gutter-reset') state.seq.gutter = '';
+  if (act === 'cat-add') state.dd.cats.push({ name: 'category' + (state.dd.cats.length + 1), color: '#5b5c79' });
+  if (act === 'cat-del' && state.dd.cats.length > 1) state.dd.cats.splice(i, 1);
+  if (act === 'cat-reset' && confirm('Replace the categories and colours with booru defaults?')) {
+    // Renamed categories go back to the booru name in the same position.
+    state.dd.cats.forEach((c, k) => { if (BOORU_CATS[k]) renameCatInItems(c.name, BOORU_CATS[k].name); });
+    state.dd.cats = structuredClone(BOORU_CATS);
+  }
   if (act === 'add') steps.push({ changes: '', count: steps[steps.length - 1]?.count ?? '' });
   if (act === 'insert') steps.splice(i + 1, 0, { changes: '', count: steps[i].count });
   if (act === 'del' && steps.length > 1) steps.splice(i, 1);
@@ -405,13 +425,41 @@ function seqAction(act, i, tag) {
 function parseItems(text) {
   return text.split('\n').map((line) => line.trim()).filter(Boolean).map((line) => {
     const parts = line.split(/\s+/);
-    let category = 'general';
+    const names = state.dd.cats.map((c) => c.name.toLowerCase());
+    let category = names[0] || '';
     let count = null;
-    if (parts.length > 1 && CATEGORIES.includes(parts[parts.length - 1].toLowerCase())) category = parts.pop().toLowerCase();
+    const last = parts[parts.length - 1].toLowerCase();
+    // The last word is a category if it is a known one, or if a count stands before it
+    // (an unknown or deleted category then falls back to the first one's colour).
+    if (parts.length > 1 && (names.includes(last) || (parts.length > 2 && parseCount(parts[parts.length - 2]) !== null))) {
+      parts.pop();
+      if (names.includes(last)) category = last;
+    }
     if (parts.length > 1 && parseCount(parts[parts.length - 1]) !== null) count = parseCount(parts.pop());
     return { name: parts.join(' '), count, category };
   });
 }
+
+// Category names are one word (they end a suggestion line).
+function catName(v) {
+  return String(v).trim().replace(/\s+/g, '_').slice(0, 40);
+}
+
+function catColor(c) {
+  const theme = BOORU_COLORS[state.theme] || BOORU_COLORS.light;
+  return c.color || theme[c.name.toLowerCase()] || theme.general;
+}
+
+// Point the suggestion lines that end in category `from` at `to`.
+function renameCatInItems(from, to) {
+  if (!from || !to || from.toLowerCase() === to.toLowerCase()) return;
+  state.dd.items = state.dd.items.split('\n').map((line) => {
+    const m = line.match(/^(.*\S)\s+(\S+)(\s*)$/);
+    return m && m[2].toLowerCase() === from.toLowerCase() ? `${m[1]} ${to}${m[3]}` : line;
+  }).join('\n');
+}
+
+const catsAreDefault = () => JSON.stringify(state.dd.cats) === JSON.stringify(BOORU_CATS);
 
 function ddPaneHtml() {
   const o = state.dd;
@@ -425,6 +473,7 @@ function ddPaneHtml() {
   const caret = o.caret ? '<span class="caret"></span>' : '';
   const input = text || caret ? text + caret : '<span class="ph">Search</span>';
 
+  const colorOf = Object.fromEntries(o.cats.map((c) => [c.name.toLowerCase(), catColor(c)]));
   const rows = items.map((it, k) => {
     const label = it.name.replace(/_/g, ' ');
     let name = esc(label);
@@ -433,7 +482,7 @@ function ddPaneHtml() {
       name = esc(label.slice(0, at)) + '<b>' + esc(label.slice(at, at + needle.length)) + '</b>' + esc(label.slice(at + needle.length));
     }
     const n = it.count === null ? '' : `<span class="n">${o.compact ? compact(it.count) : fmt(it.count)}</span>`;
-    return `<div class="dd-row${k + 1 === Number(o.selected) ? ' sel' : ''}"><span class="name cat-${it.category}">${name}</span>${n}</div>`;
+    return `<div class="dd-row${k + 1 === Number(o.selected) ? ' sel' : ''}"><span class="name" style="color:${colorOf[it.category] || colorOf[o.cats[0]?.name.toLowerCase()] || catColor({ name: 'general', color: '' })}">${name}</span>${n}</div>`;
   }).join('');
 
   return `<div class="pane" data-theme="${esc(state.theme)}" style="width:${paneWidth()}px">
@@ -453,8 +502,20 @@ function ddEditorHtml() {
       <span>The last word is the tag being typed; it is what gets bolded in the list.</span>
     </label>
     <h2>Suggestions</h2>
-    <p class="hint">One per line: <code>tag_name count [category]</code>. Counts accept <code>2.1M</code>, <code>118k</code>, <code>5,200</code>. Category is one of ${CATEGORIES.join(', ')} and sets the tag colour. Highlighted row 0 = none.</p>
+    <p class="hint">One per line: <code>tag_name count [category]</code>. Counts accept <code>2.1M</code>, <code>118k</code>, <code>5,200</code>. Category is one of the names below and sets the tag colour; without one, the first category is used. Highlighted row 0 = none.</p>
     <textarea rows="10" data-path="dd.items" spellcheck="false" autocapitalize="none" autocorrect="off">${esc(o.items)}</textarea>
+    <h2>Categories</h2>
+    <div class="cats">
+      ${o.cats.map((c, i) => `<div class="cat-row">
+        <input type="color" data-path="dd.cats.${i}.color" value="${catColor(c)}" title="Colour">
+        <input type="text" data-path="dd.cats.${i}.name" data-orig="${esc(c.name)}" value="${esc(c.name)}" spellcheck="false" autocapitalize="none" autocorrect="off" aria-label="Category name">
+        <button data-act="cat-del" data-i="${i}" title="Delete"${o.cats.length === 1 ? ' disabled' : ''}>✕</button>
+      </div>`).join('')}
+    </div>
+    <div class="cat-actions">
+      <button data-act="cat-add">+ Add category</button>
+      <button data-act="cat-reset" title="Danbooru's categories and colours"${catsAreDefault() ? ' disabled' : ''}>Reset to booru default</button>
+    </div>
     <h2>Display</h2>
     <div class="opts">
       ${check('compact', 'Short counts (2.1M)')}
@@ -732,6 +793,12 @@ document.addEventListener('input', (e) => {
   if (!el) return;
   let value = el.type === 'checkbox' ? el.checked : el.value;
   if (el.type === 'number' || 'num' in el.dataset) value = Number(value);
+  if (/^dd\.cats\.\d+\.name$/.test(el.dataset.path)) {
+    value = catName(value);
+    // A renamed booru category keeps its colour instead of falling back to general's.
+    const cat = state.dd.cats[Number(el.dataset.path.split('.')[2])];
+    if (!cat.color) cat.color = catColor(cat);
+  }
   setPath(el.dataset.path, value);
   if (el.matches('textarea.q')) {
     autosize(el);
@@ -739,6 +806,20 @@ document.addEventListener('input', (e) => {
   }
   save();
   renderPreview();
+});
+
+// Renaming a category (on commit) carries the suggestions that used the old name along,
+// and refreshes the editor so the reset button and colours stay current.
+document.addEventListener('change', (e) => {
+  const el = e.target.closest('[data-path^="dd.cats."]');
+  if (!el) return;
+  if (el.dataset.orig !== undefined) {
+    const from = el.dataset.orig.toLowerCase();
+    const to = catName(el.value);
+    renameCatInItems(from, to);
+  }
+  save();
+  renderAll();
 });
 
 // Step queries are one logical line; Enter finishes editing instead of adding a newline.
