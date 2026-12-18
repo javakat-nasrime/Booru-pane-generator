@@ -14,6 +14,29 @@ data class CompressionSettings(
     val minSavingsPercent: Int = 10,
 )
 
+enum class SortOrder(val label: String) { NATURAL("Natural (1, 2, 10)"), ARCHIVE("Archive order") }
+
+enum class StripSplit(val label: String) { PER_FOLDER("One per folder"), CONTINUOUS("Continuous") }
+
+enum class GapColor(val label: String, val argb: Int) {
+    WHITE("White", 0xFFFFFFFF.toInt()),
+    BLACK("Black", 0xFF000000.toInt()),
+}
+
+/** How files are arranged in the output, independent of the image encoding settings. */
+data class OutputOptions(
+    /** Stitch pages vertically into long strip images instead of writing one file per page. */
+    val strip: Boolean = false,
+    val order: SortOrder = SortOrder.NATURAL,
+    /** Rename images to 0001, 0002… per folder so every reader shows them in the same order (pages only). */
+    val renumber: Boolean = true,
+    /** Strip width in px; 0 picks the most common page width. */
+    val stripWidth: Int = 0,
+    val split: StripSplit = StripSplit.PER_FOLDER,
+    val gap: Int = 0,
+    val gapColor: GapColor = GapColor.WHITE,
+)
+
 enum class Preset(val label: String, val description: String, val settings: CompressionSettings?) {
     BALANCED(
         "Balanced",

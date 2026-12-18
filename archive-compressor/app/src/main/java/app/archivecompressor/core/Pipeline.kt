@@ -7,7 +7,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
-import java.io.File
+import java.io.InputStream
 import java.io.OutputStream
 import java.util.zip.CRC32
 import java.util.zip.ZipEntry
@@ -18,6 +18,13 @@ class Encoded(val bytes: ByteArray, val format: OutputFormat)
 /** Decodes and re-encodes one image. Returns null when the image can't be decoded or encoded. */
 fun interface ImageCodec {
     fun transcode(bytes: ByteArray, kind: ImageKind, settings: CompressionSettings): Encoded?
+}
+
+class Rendered(val encoded: Encoded, val failedPages: Int)
+
+/** Draws the slices of one strip piece onto a canvas and encodes it. Null if the piece can't be built at all. */
+fun interface StripRenderer {
+    fun render(piece: Piece, open: (Int) -> InputStream, gapColor: Int, settings: CompressionSettings): Rendered?
 }
 
 enum class Outcome { CONVERTED, KEPT_NOT_SMALLER, COPIED_ANIMATED, COPIED_OTHER, FAILED }
@@ -31,6 +38,8 @@ data class Report(
     val copiedOther: Int = 0,
     val failed: Int = 0,
     val junkRemoved: Int = 0,
+    val excluded: Int = 0,
+    val strips: Int = 0,
     val bytesIn: Long = 0,
     val bytesOut: Long = 0,
 )
@@ -57,41 +66,48 @@ object ImageStep {
 }
 
 /**
- * Reads entries in order, re-encodes images on [parallelism] worker threads, and writes a new ZIP in the
- * original order. At most [parallelism] extracted entries wait on disk in [workDir] at any time.
+ * Writes a new ZIP from a [Plan]'s items, in plan order. Pages are re-encoded on [parallelism] threads;
+ * strip pieces are rendered one at a time because each holds a large bitmap.
  */
 class CompressionPipeline(
     private val codec: ImageCodec,
+    private val renderer: StripRenderer?,
     private val settings: CompressionSettings,
-    private val workDir: File,
+    private val options: OutputOptions,
     private val parallelism: Int = 2,
     private val maxImageBytes: Long = 150L shl 20,
 ) {
-    private class Item(val name: String, val outcome: Outcome, val bytes: ByteArray?, val file: File?, val inSize: Long, val store: Boolean)
+    private sealed interface Job {
+        class Page(val item: PlanItem) : Job
+        class Strip(val piece: Piece) : Job
+        class Copy(val item: PlanItem) : Job
+    }
+
+    /** One ZIP entry to write: either [bytes], or a copy of archive file [copyId]. */
+    private class Entry(val name: String, val bytes: ByteArray?, val copyId: Int?, val store: Boolean)
+
+    private class Done(val entries: List<Entry>, val inSize: Long, val counts: (Report) -> Report)
 
     @OptIn(ExperimentalCoroutinesApi::class)
-    suspend fun run(source: ArchiveSource, out: OutputStream, onProgress: suspend (Progress) -> Unit = {}): Report = coroutineScope {
-        workDir.mkdirs()
-        val total = source.list().count { !it.isDirectory && NameUtils.sanitize(it.name)?.let { n -> !NameUtils.isJunk(n) } == true }
-        val pending = Channel<Deferred<Item>>(capacity = parallelism)
-        val pool = Dispatchers.Default.limitedParallelism(parallelism)
-        var junk = 0
+    suspend fun run(
+        access: EntryAccess,
+        items: List<PlanItem>,
+        maxHeightFor: (Int) -> Int,
+        out: OutputStream,
+        onProgress: suspend (Progress) -> Unit = {},
+    ): Report = coroutineScope {
+        val jobs: List<Job> = if (options.strip && renderer != null) {
+            StripLayout.layout(items, options, settings, maxHeightFor).map { Job.Strip(it) } +
+                items.filterNot(StripLayout::stitchable).map { Job.Copy(it) }
+        } else items.map { Job.Page(it) }
 
-        launch(Dispatchers.IO) {
+        val width = if (options.strip) 1 else parallelism
+        val pool = Dispatchers.Default.limitedParallelism(width)
+        val pending = Channel<Deferred<Done>>(capacity = width)
+        launch {
             var failure: Throwable? = null
             try {
-                var seq = 0
-                source.forEach { info, stream ->
-                    val name = NameUtils.sanitize(info.name)
-                    if (name == null || NameUtils.isJunk(name)) {
-                        if (name != null) junk++
-                        return@forEach true
-                    }
-                    val tmp = File(workDir, "entry-${seq++}")
-                    tmp.outputStream().use { stream.copyTo(it, 64 * 1024) }
-                    pending.send(async(pool) { process(name, tmp) })
-                    true
-                }
+                for (job in jobs) pending.send(async(pool) { execute(access, job) })
             } catch (t: Throwable) {
                 failure = t
                 throw t
@@ -105,42 +121,82 @@ class CompressionPipeline(
         var r = Report()
         var done = 0
         for (deferred in pending) {
-            val item = deferred.await()
-            val name = names.allocate(item.name)
-            val written = write(zip, name, item)
+            val result = deferred.await()
+            var written = 0L
+            var last = ""
+            for (e in result.entries) {
+                last = names.allocate(e.name)
+                written += write(zip, access, last, e)
+            }
             done++
-            r = when (item.outcome) {
-                Outcome.CONVERTED -> r.copy(converted = r.converted + 1)
-                Outcome.KEPT_NOT_SMALLER -> r.copy(keptNotSmaller = r.keptNotSmaller + 1)
-                Outcome.COPIED_ANIMATED -> r.copy(copiedAnimated = r.copiedAnimated + 1)
-                Outcome.COPIED_OTHER -> r.copy(copiedOther = r.copiedOther + 1)
-                Outcome.FAILED -> r.copy(failed = r.failed + 1)
-            }.let { it.copy(bytesIn = it.bytesIn + item.inSize, bytesOut = it.bytesOut + written) }
-            onProgress(Progress(done, total, r.bytesIn, r.bytesOut, name))
+            r = result.counts(r).let { it.copy(bytesIn = it.bytesIn + result.inSize, bytesOut = it.bytesOut + written) }
+            onProgress(Progress(done, jobs.size, r.bytesIn, r.bytesOut, last))
         }
         zip.finish()
         zip.flush()
-        r.copy(junkRemoved = junk)
+        r
     }
 
-    private fun process(name: String, file: File): Item {
-        val size = file.length()
-        val header = ByteArray(ImageSniffer.HEADER_BYTES)
-        val n = file.inputStream().use { Archives.readUpTo(it, header) }
-        val kind = ImageSniffer.sniff(header, n)
-        if (!kind.isImage) return Item(name, Outcome.COPIED_OTHER, null, file, size, store = false)
-        if (!kind.convertible) return Item(name, Outcome.COPIED_ANIMATED, null, file, size, store = true)
-        if (size > maxImageBytes) return Item(name, Outcome.FAILED, null, file, size, store = true)
-        val bytes = file.readBytes()
-        file.delete()
-        val result = ImageStep.apply(codec, bytes, kind, settings)
-        val outName = result.format?.let { NameUtils.replaceExtension(name, it.ext) } ?: name
-        return Item(outName, result.outcome, result.bytes, null, size, store = true)
+    private fun execute(access: EntryAccess, job: Job): Done = when (job) {
+        is Job.Copy -> copy(job.item)
+        is Job.Page -> page(access, job.item)
+        is Job.Strip -> strip(access, job.piece)
     }
 
-    private fun write(zip: ZipOutputStream, name: String, item: Item): Long {
+    private fun copy(item: PlanItem): Done {
+        val image = item.kind.isImage
+        return Done(listOf(Entry(item.outPath, null, item.id, store = image)), item.size) {
+            when {
+                !image -> it.copy(copiedOther = it.copiedOther + 1)
+                item.kind.convertible -> it.copy(failed = it.failed + 1)
+                else -> it.copy(copiedAnimated = it.copiedAnimated + 1)
+            }
+        }
+    }
+
+    private fun page(access: EntryAccess, item: PlanItem): Done {
+        if (!item.kind.convertible || item.size > maxImageBytes) return copy(item)
+        val bytes = access.open(item.id).use { it.readBytes() }
+        val result = ImageStep.apply(codec, bytes, item.kind, settings)
+        val name = result.format?.let { NameUtils.replaceExtension(item.outPath, it.ext) } ?: item.outPath
+        return Done(listOf(Entry(name, result.bytes, null, store = true)), bytes.size.toLong()) {
+            when (result.outcome) {
+                Outcome.CONVERTED -> it.copy(converted = it.converted + 1)
+                Outcome.KEPT_NOT_SMALLER -> it.copy(keptNotSmaller = it.keptNotSmaller + 1)
+                Outcome.COPIED_ANIMATED -> it.copy(copiedAnimated = it.copiedAnimated + 1)
+                Outcome.COPIED_OTHER -> it.copy(copiedOther = it.copiedOther + 1)
+                Outcome.FAILED -> it.copy(failed = it.failed + 1)
+            }
+        }
+    }
+
+    private fun strip(access: EntryAccess, piece: Piece): Done {
+        val pages = piece.slices.map { it.item }.distinctBy { it.id }
+        val inSize = pages.sumOf { it.size }
+        val rendered = try {
+            renderer!!.render(piece, access::open, options.gapColor.argb, settings)
+        } catch (e: OutOfMemoryError) {
+            null
+        }
+        if (rendered == null) {
+            // Couldn't build this piece: keep its pages as separate original files.
+            return Done(pages.map { Entry(it.outPath, null, it.id, store = true) }, inSize) {
+                it.copy(failed = it.failed + pages.size)
+            }
+        }
+        val name = NameUtils.replaceExtension(piece.outPath, rendered.encoded.format.ext)
+        return Done(listOf(Entry(name, rendered.encoded.bytes, null, store = true)), inSize) {
+            it.copy(
+                strips = it.strips + 1,
+                converted = it.converted + pages.size - rendered.failedPages,
+                failed = it.failed + rendered.failedPages,
+            )
+        }
+    }
+
+    private fun write(zip: ZipOutputStream, access: EntryAccess, name: String, e: Entry): Long {
         val entry = ZipEntry(name)
-        val bytes = item.bytes
+        val bytes = e.bytes
         if (bytes != null) {
             entry.method = ZipEntry.STORED
             entry.size = bytes.size.toLong()
@@ -151,31 +207,38 @@ class CompressionPipeline(
             zip.closeEntry()
             return bytes.size.toLong()
         }
-        val file = item.file!!
-        try {
-            if (item.store) {
-                val crc = CRC32()
-                file.inputStream().use { input ->
-                    val buf = ByteArray(64 * 1024)
-                    while (true) {
-                        val r = input.read(buf)
-                        if (r < 0) break
-                        crc.update(buf, 0, r)
-                    }
+        val id = e.copyId!!
+        if (e.store) {
+            val crc = CRC32()
+            var size = 0L
+            access.open(id).use { input ->
+                val buf = ByteArray(64 * 1024)
+                while (true) {
+                    val r = input.read(buf)
+                    if (r < 0) break
+                    crc.update(buf, 0, r)
+                    size += r
                 }
-                entry.method = ZipEntry.STORED
-                entry.size = file.length()
-                entry.compressedSize = file.length()
-                entry.crc = crc.value
-            } else {
-                entry.method = ZipEntry.DEFLATED
             }
-            zip.putNextEntry(entry)
-            file.inputStream().use { it.copyTo(zip, 64 * 1024) }
-            zip.closeEntry()
-            return file.length()
-        } finally {
-            file.delete()
+            entry.method = ZipEntry.STORED
+            entry.size = size
+            entry.compressedSize = size
+            entry.crc = crc.value
+        } else {
+            entry.method = ZipEntry.DEFLATED
         }
+        zip.putNextEntry(entry)
+        var size = 0L
+        access.open(id).use { input ->
+            val buf = ByteArray(64 * 1024)
+            while (true) {
+                val r = input.read(buf)
+                if (r < 0) break
+                zip.write(buf, 0, r)
+                size += r
+            }
+        }
+        zip.closeEntry()
+        return size
     }
 }

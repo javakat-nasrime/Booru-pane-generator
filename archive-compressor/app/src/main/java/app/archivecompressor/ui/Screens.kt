@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.KeyboardArrowDown
@@ -45,6 +46,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -65,7 +67,10 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.archivecompressor.MainViewModel
 import app.archivecompressor.UiState
 import app.archivecompressor.android.Storage
+import app.archivecompressor.core.GapColor
 import app.archivecompressor.core.OutputFormat
+import app.archivecompressor.core.SortOrder
+import app.archivecompressor.core.StripSplit
 import app.archivecompressor.core.Preset
 import app.archivecompressor.core.formatBytes
 import kotlin.math.roundToInt
@@ -85,6 +90,11 @@ fun AppScreen(vm: MainViewModel) {
     val state by vm.state.collectAsStateWithLifecycle()
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> uri?.let(vm::open) }
     val pick = { picker.launch(ARCHIVE_MIME_TYPES) }
+
+    (state as? UiState.Review)?.takeIf { it.showContents }?.let {
+        ContentsScreen(it, vm)
+        return
+    }
 
     Scaffold(topBar = { TopAppBar(title = { Text("Archive Compressor") }) }) { padding ->
         Box(
@@ -138,12 +148,12 @@ private fun HomeScreen(pick: () -> Unit) {
 @Composable
 private fun PreparingScreen(s: UiState.Preparing) {
     Text(s.name, style = MaterialTheme.typography.titleLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
-    Text("Reading archive…")
+    Text(s.label)
     if (s.fraction != null) LinearProgressIndicator(progress = { s.fraction }, modifier = Modifier.fillMaxWidth())
     else LinearProgressIndicator(Modifier.fillMaxWidth())
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
 private fun ReviewScreen(s: UiState.Review, vm: MainViewModel) {
     val ctx = LocalContext.current
@@ -158,32 +168,78 @@ private fun ReviewScreen(s: UiState.Review, vm: MainViewModel) {
             else -> vm.start()
         }
     }
-    val scan = s.scan
+    val sum = s.summary
+    val opts = s.options
 
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(s.name, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            Text("${scan.type.label} · ${formatBytes(scan.archiveBytes)} · ${scan.fileCount} files", color = MaterialTheme.colorScheme.onSurfaceVariant)
-            if (scan.imageCounts.isNotEmpty()) {
-                Text(scan.imageCounts.entries.joinToString(" · ") { "${it.key} ${it.value}" })
-            }
+            Text("${s.type.label} · ${formatBytes(s.archiveBytes)} · ${sum.fileCount} files", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (sum.imageCounts.isNotEmpty()) Text(sum.imageCounts.entries.joinToString(" · ") { "${it.key} ${it.value}" })
             val notes = buildList {
-                scan.imageCounts["GIF"]?.let { add("GIFs are copied unchanged") }
-                if (scan.junkCount > 0) add("${scan.junkCount} system files (__MACOSX, .DS_Store) will be removed")
+                if ((sum.imageCounts["GIF"] ?: 0) + (sum.imageCounts["Animated WebP"] ?: 0) > 0) add("Animated images are copied unchanged")
+                if (s.junkCount > 0) add("${s.junkCount} system files (__MACOSX, .DS_Store) will be removed")
             }
             notes.forEach { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
         }
     }
 
-    if (scan.convertibleCount == 0) {
-        Text("This archive has no JPEG, PNG, WebP, BMP, HEIF or AVIF images to convert.")
-        OutlinedButton(onClick = vm::reset, modifier = Modifier.fillMaxWidth()) { Text("Choose another archive") }
-        return
+    // Contents: opens the browser where files can be excluded.
+    Card(onClick = { vm.showContents(true) }, modifier = Modifier.fillMaxWidth()) {
+        Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Contents", style = MaterialTheme.typography.titleSmall)
+                val excludedCount = sum.fileCount - sum.includedCount
+                Text(
+                    if (excludedCount == 0) "All ${sum.fileCount} files included"
+                    else "${sum.includedCount} of ${sum.fileCount} included · $excludedCount excluded (${formatBytes(sum.excludedBytes)})",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Text("Review", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge)
+            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = MaterialTheme.colorScheme.primary)
+        }
     }
 
-    EstimateCard(s)
+    if (sum.convertibleCount == 0) {
+        Text(
+            if (sum.includedCount == 0) "All files are excluded."
+            else "No JPEG, PNG, WebP, BMP, HEIF or AVIF images are included, so there is nothing to convert.",
+            color = MaterialTheme.colorScheme.error,
+        )
+    } else {
+        EstimateCard(s)
+    }
 
-    Text("Preset", style = MaterialTheme.typography.titleSmall)
+    // Output layout and order.
+    Text("Layout", style = MaterialTheme.typography.titleSmall)
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Choice("Pages", !opts.strip) { vm.updateOptions { it.copy(strip = false) } }
+        Choice("Long strip", opts.strip) { vm.updateOptions { it.copy(strip = true) } }
+    }
+    Hint(
+        if (opts.strip) "Pages are joined top to bottom into tall images, webtoon style. Pages are never cut except ones taller than the height limit."
+        else "One image per page, like the original."
+    )
+
+    Text("Order", style = MaterialTheme.typography.titleSmall)
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        SortOrder.entries.forEach { o -> Choice(o.label, opts.order == o) { vm.updateOptions { it.copy(order = o) } } }
+    }
+    if (!opts.strip) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Renumber files (0001, 0002…)")
+                Hint("Every reader then shows pages in this order. Folder names are kept.")
+            }
+            Switch(checked = opts.renumber, onCheckedChange = { v -> vm.updateOptions { it.copy(renumber = v) } })
+        }
+    } else {
+        StripOptions(s, vm)
+    }
+
+    Text("Quality preset", style = MaterialTheme.typography.titleSmall)
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Preset.entries.forEach { p ->
             FilterChip(
@@ -194,7 +250,7 @@ private fun ReviewScreen(s: UiState.Review, vm: MainViewModel) {
             )
         }
     }
-    Text(s.preset.description, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    Hint(s.preset.description)
 
     var advanced by rememberSaveable { mutableStateOf(false) }
     if (s.preset != Preset.CUSTOM) {
@@ -207,10 +263,67 @@ private fun ReviewScreen(s: UiState.Review, vm: MainViewModel) {
         AdvancedSettings(s, vm)
     }
 
-    Button(onClick = start, modifier = Modifier.fillMaxWidth().height(56.dp)) {
-        Text("Compress ${scan.convertibleCount} images")
+    Button(onClick = start, enabled = sum.convertibleCount > 0, modifier = Modifier.fillMaxWidth().height(56.dp)) {
+        Text(if (opts.strip) "Make strips from ${sum.convertibleCount} pages" else "Compress ${sum.convertibleCount} images")
     }
     OutlinedButton(onClick = vm::reset, modifier = Modifier.fillMaxWidth()) { Text("Choose another archive") }
+}
+
+@Composable
+private fun Choice(label: String, selected: Boolean, onClick: () -> Unit) {
+    FilterChip(
+        selected = selected,
+        onClick = onClick,
+        label = { Text(label) },
+        leadingIcon = if (selected) ({ Icon(Icons.Default.Check, null, Modifier.size(18.dp)) }) else null,
+    )
+}
+
+@Composable
+private fun Hint(text: String) {
+    Text(text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+}
+
+private val STRIP_WIDTHS = listOf(0, 1600, 1200, 1080, 800)
+private val STRIP_GAPS = listOf(0, 8, 16, 32)
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun StripOptions(s: UiState.Review, vm: MainViewModel) {
+    val opts = s.options
+    Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh)) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Width", style = MaterialTheme.typography.labelLarge)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                STRIP_WIDTHS.forEach { w ->
+                    Choice(if (w == 0) "Auto" else "$w px", opts.stripWidth == w) { vm.updateOptions { it.copy(stripWidth = w) } }
+                }
+            }
+            if (opts.stripWidth == 0) Hint("Auto uses the most common page width, limited by the maximum size in Advanced.")
+            Text("Split", style = MaterialTheme.typography.labelLarge)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                StripSplit.entries.forEach { sp -> Choice(sp.label, opts.split == sp) { vm.updateOptions { it.copy(split = sp) } } }
+            }
+            Hint(
+                if (opts.split == StripSplit.PER_FOLDER) "Each folder (chapter) gets its own strip, split into images at the height limit."
+                else "All pages form one strip, split into images only at the height limit."
+            )
+            Text("Gap between pages", style = MaterialTheme.typography.labelLarge)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                STRIP_GAPS.forEach { g -> Choice("$g px", opts.gap == g) { vm.updateOptions { it.copy(gap = g) } } }
+            }
+            if (opts.gap > 0) {
+                Text("Gap colour", style = MaterialTheme.typography.labelLarge)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    GapColor.entries.forEach { c -> Choice(c.label, opts.gapColor == c) { vm.updateOptions { it.copy(gapColor = c) } } }
+                }
+            }
+            s.stripInfo?.let {
+                HorizontalDivider()
+                Text(it, style = MaterialTheme.typography.bodyMedium)
+            }
+        }
+    }
 }
 
 @Composable
@@ -223,9 +336,9 @@ private fun EstimateCard(s: UiState.Review) {
                 if (est == null) {
                     Text(if (s.estimating) "Measuring a few sample images…" else "No estimate available", style = MaterialTheme.typography.bodyLarge)
                 } else {
-                    val pct = if (s.scan.archiveBytes > 0) ((1 - est.toDouble() / s.scan.archiveBytes) * 100).roundToInt() else 0
+                    val pct = if (s.archiveBytes > 0) ((1 - est.toDouble() / s.archiveBytes) * 100).roundToInt() else 0
                     Text(
-                        "${formatBytes(s.scan.archiveBytes)} → ~${formatBytes(est)}",
+                        "${formatBytes(s.archiveBytes)} → ~${formatBytes(est)}",
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.SemiBold,
                     )
@@ -319,11 +432,13 @@ private fun DoneScreen(s: UiState.Done, onNext: () -> Unit, onClose: () -> Unit)
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             val r = s.report
-            StatRow("Images converted", r.converted)
+            StatRow("Strip images written", r.strips)
+            StatRow(if (r.strips > 0) "Pages stitched" else "Images converted", r.converted)
             StatRow("Kept original (would not shrink)", r.keptNotSmaller)
             StatRow("Animated images copied", r.copiedAnimated)
             StatRow("Other files copied", r.copiedOther)
             StatRow("Couldn't decode (copied)", r.failed)
+            StatRow("Files you excluded", r.excluded)
             StatRow("System files removed", r.junkRemoved)
             HorizontalDivider()
             Text("Saved to ${s.location}", style = MaterialTheme.typography.bodyMedium)

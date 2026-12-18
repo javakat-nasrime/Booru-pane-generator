@@ -104,7 +104,12 @@ object Storage {
         var n = 2
         while (dest.exists()) dest = File(dir, name.replaceFirst(".compressed.", ".compressed ($n).").also { n++ })
         src.copyTo(dest)
-        val uri = FileProvider.getUriForFile(ctx, "${ctx.packageName}.files", dest)
+        // The file is saved at this point; a missing share link must not fail the job.
+        val uri = try {
+            FileProvider.getUriForFile(ctx, "${ctx.packageName}.files", dest)
+        } catch (e: IllegalArgumentException) {
+            Uri.fromFile(dest)
+        }
         return Saved(uri, if (granted) "Downloads/$OUTPUT_FOLDER/${dest.name}" else dest.absolutePath)
     }
 }

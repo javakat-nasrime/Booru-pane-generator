@@ -1,69 +1,57 @@
 package app.archivecompressor.core
 
-data class ScanResult(
+/** Totals for the review screen, for the files currently included. */
+data class Summary(
     val type: ArchiveType,
     val archiveBytes: Long,
     val fileCount: Int,
-    /** Count per image format label, from file extensions. */
+    val includedCount: Int,
+    /** Count per image format label, included files only. */
     val imageCounts: Map<String, Int>,
     val convertibleCount: Int,
     val convertibleBytes: Long,
+    val excludedBytes: Long,
     val junkCount: Int,
 )
 
 class Sample(val bytes: ByteArray, val kind: ImageKind)
 
 object Scanner {
-    fun scan(source: ArchiveSource, type: ArchiveType, archiveBytes: Long): ScanResult {
-        val files = source.list().filter { !it.isDirectory }
+    fun summarize(type: ArchiveType, archiveBytes: Long, entries: List<IndexedEntry>, excluded: Set<Int>, junkCount: Int): Summary {
         val counts = linkedMapOf<String, Int>()
         var convertible = 0
         var convertibleBytes = 0L
-        var junk = 0
-        var fileCount = 0
-        for (e in files) {
-            val name = NameUtils.sanitize(e.name) ?: continue
-            if (NameUtils.isJunk(name)) { junk++; continue }
-            fileCount++
-            val kind = ImageSniffer.kindFromName(name)
-            if (!kind.isImage) continue
-            counts[kind.label] = (counts[kind.label] ?: 0) + 1
-            if (kind.convertible) {
+        var excludedBytes = 0L
+        var included = 0
+        for (e in entries) {
+            if (e.id in excluded) {
+                excludedBytes += e.size
+                continue
+            }
+            included++
+            if (!e.kind.isImage) continue
+            counts[e.kind.label] = (counts[e.kind.label] ?: 0) + 1
+            if (e.kind.convertible) {
                 convertible++
                 convertibleBytes += e.size
             }
         }
-        return ScanResult(type, archiveBytes, fileCount, counts, convertible, convertibleBytes, junk)
+        return Summary(type, archiveBytes, entries.size, included, counts, convertible, convertibleBytes, excludedBytes, junkCount)
     }
 
-    /** Extracts up to [count] convertible images spread evenly through the archive. */
-    suspend fun samples(source: ArchiveSource, count: Int = 6, maxBytes: Long = 30L shl 20): List<Sample> {
-        val files = source.list().filter { !it.isDirectory }
-        val candidates = files.indices.filter { i ->
-            val name = NameUtils.sanitize(files[i].name)
-            name != null && !NameUtils.isJunk(name) && ImageSniffer.kindFromName(name).convertible && files[i].size in 1..maxBytes
-        }
+    /** Reads up to [count] convertible images spread evenly through the archive. */
+    fun samples(entries: List<IndexedEntry>, access: EntryAccess, count: Int = 6, maxBytes: Long = 30L shl 20): List<Sample> {
+        val candidates = entries.filter { it.kind.convertible && it.size in 1..maxBytes }
         if (candidates.isEmpty()) return emptyList()
-        val picks = if (candidates.size <= count) candidates.toSet()
-        else (0 until count).map { candidates[(it * (candidates.size - 1)) / (count - 1)] }.toSet()
-        val last = picks.max()
-        val out = mutableListOf<Sample>()
-        var index = 0
-        source.forEach { _, stream ->
-            val i = index++
-            if (i in picks) {
-                val bytes = stream.readBytes()
-                val kind = ImageSniffer.sniff(bytes, minOf(bytes.size, ImageSniffer.HEADER_BYTES))
-                if (kind.convertible) out += Sample(bytes, kind)
-            }
-            i < last
-        }
-        return out
+        val picks = if (candidates.size <= count) candidates
+        else (0 until count).map { candidates[(it * (candidates.size - 1)) / (count - 1)] }.distinct()
+        return picks.map { e -> Sample(access.open(e.id).use { it.readBytes() }, e.kind) }
     }
 
     /** Estimated output archive size, from re-encoding the samples with [settings]. */
-    fun estimate(scan: ScanResult, samples: List<Sample>, codec: ImageCodec, settings: CompressionSettings): Long {
-        if (samples.isEmpty()) return scan.archiveBytes
+    fun estimate(summary: Summary, samples: List<Sample>, codec: ImageCodec, settings: CompressionSettings): Long {
+        val base = summary.archiveBytes - summary.excludedBytes
+        if (samples.isEmpty()) return base.coerceAtLeast(0)
         var sumIn = 0L
         var sumOut = 0L
         for (s in samples) {
@@ -71,7 +59,7 @@ object Scanner {
             sumOut += ImageStep.apply(codec, s.bytes, s.kind, settings).bytes.size
         }
         val ratio = sumOut.toDouble() / sumIn
-        val saved = (scan.convertibleBytes * (1 - ratio)).toLong()
-        return (scan.archiveBytes - saved).coerceAtLeast(0)
+        val saved = (summary.convertibleBytes * (1 - ratio)).toLong()
+        return (base - saved).coerceAtLeast(0)
     }
 }

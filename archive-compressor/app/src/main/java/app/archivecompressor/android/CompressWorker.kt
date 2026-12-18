@@ -20,12 +20,11 @@ import androidx.work.WorkerParameters
 import androidx.work.workDataOf
 import app.archivecompressor.MainActivity
 import app.archivecompressor.R
-import app.archivecompressor.core.Archives
-import app.archivecompressor.core.ArchiveType
 import app.archivecompressor.core.CompressionPipeline
-import app.archivecompressor.core.CompressionSettings
-import app.archivecompressor.core.OutputFormat
+import app.archivecompressor.core.PlanIO
 import app.archivecompressor.core.Report
+import app.archivecompressor.core.StripLayout
+import app.archivecompressor.core.Workspace
 import app.archivecompressor.core.formatBytes
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -35,15 +34,15 @@ import java.io.File
 class CompressWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, params) {
 
     override suspend fun doWork(): Result {
-        val input = File(inputData.getString(KEY_INPUT) ?: return Result.failure())
-        val name = inputData.getString(KEY_NAME) ?: input.name
-        val type = ArchiveType.valueOf(inputData.getString(KEY_TYPE)!!)
-        val settings = CompressionSettings(
-            format = OutputFormat.valueOf(inputData.getString(KEY_FORMAT)!!),
-            quality = inputData.getInt(KEY_QUALITY, 80),
-            maxShortEdge = inputData.getInt(KEY_MAX_EDGE, 0),
-        )
-        val workDir = File(applicationContext.cacheDir, "work/$id")
+        val planFile = File(inputData.getString(KEY_PLAN) ?: return Result.failure())
+        val plan = try {
+            PlanIO.read(planFile)
+        } catch (e: Exception) {
+            return Result.failure(workDataOf(KEY_ERROR to "The job's file list is missing. Open the archive again."))
+        }
+        val name = plan.name
+        val input = File(plan.inputPath)
+        val extractDir = File(plan.extractDir)
         val outTmp = File(applicationContext.cacheDir, "out/$id.zip").apply { parentFile?.mkdirs() }
         createChannels()
         try {
@@ -54,14 +53,15 @@ class CompressWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(c
 
         return try {
             val inputSize = input.length()
+            val maxMemory = Runtime.getRuntime().maxMemory()
             // Each parallel decode can hold a full-size bitmap; stay sequential on small heaps.
-            val parallelism = if (Runtime.getRuntime().maxMemory() >= 384L shl 20) 2 else 1
-            val pipeline = CompressionPipeline(AndroidImageCodec(), settings, workDir, parallelism)
+            val parallelism = if (maxMemory >= 384L shl 20) 2 else 1
+            val pipeline = CompressionPipeline(AndroidImageCodec(), AndroidStripRenderer(), plan.settings, plan.options, parallelism)
             var lastUpdate = 0L
             val report: Report = withContext(Dispatchers.IO) {
-                Archives.open(input, type, workDir).use { src ->
+                Workspace.reopen(input, plan.type, extractDir).use { ws ->
                     outTmp.outputStream().buffered(256 * 1024).use { out ->
-                        pipeline.run(src, out) { p ->
+                        pipeline.run(ws, plan.items, { w -> StripLayout.maxHeight(plan.settings.format, w, maxMemory) }, out) { p ->
                             val now = System.currentTimeMillis()
                             if (now - lastUpdate > 300 || p.done == p.total) {
                                 lastUpdate = now
@@ -87,7 +87,8 @@ class CompressWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(c
                     KEY_OUT_NAME to outName, KEY_IN_SIZE to inputSize, KEY_OUT_SIZE to outSize,
                     "converted" to report.converted, "kept" to report.keptNotSmaller,
                     "animated" to report.copiedAnimated, "other" to report.copiedOther,
-                    "failed" to report.failed, "junk" to report.junkRemoved,
+                    "failed" to report.failed, "strips" to report.strips,
+                    "junk" to inputData.getInt(KEY_JUNK, 0), "excluded" to inputData.getInt(KEY_EXCLUDED, 0),
                 ),
             )
         } catch (e: CancellationException) {
@@ -100,9 +101,10 @@ class CompressWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(c
             notifyDone(name, "Failed: $msg")
             Result.failure(workDataOf(KEY_NAME to name, KEY_ERROR to msg))
         } finally {
-            workDir.deleteRecursively()
+            extractDir.deleteRecursively()
             outTmp.delete()
             input.delete()
+            planFile.delete()
         }
     }
 
@@ -160,12 +162,10 @@ class CompressWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(c
 
     companion object {
         const val WORK_NAME = "compress"
-        const val KEY_INPUT = "input"
+        const val KEY_PLAN = "plan"
+        const val KEY_JUNK = "junk"
+        const val KEY_EXCLUDED = "excluded"
         const val KEY_NAME = "name"
-        const val KEY_TYPE = "type"
-        const val KEY_FORMAT = "format"
-        const val KEY_QUALITY = "quality"
-        const val KEY_MAX_EDGE = "maxEdge"
         const val KEY_DONE = "done"
         const val KEY_TOTAL = "total"
         const val KEY_BYTES_IN = "bytesIn"
@@ -182,9 +182,8 @@ class CompressWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(c
         private const val NOTIFICATION_PROGRESS = 1
         private const val NOTIFICATION_DONE = 2
 
-        fun input(file: File, name: String, type: ArchiveType, s: CompressionSettings): Data = workDataOf(
-            KEY_INPUT to file.absolutePath, KEY_NAME to name, KEY_TYPE to type.name,
-            KEY_FORMAT to s.format.name, KEY_QUALITY to s.quality, KEY_MAX_EDGE to s.maxShortEdge,
+        fun input(planFile: File, junk: Int, excluded: Int): Data = workDataOf(
+            KEY_PLAN to planFile.absolutePath, KEY_JUNK to junk, KEY_EXCLUDED to excluded,
         )
     }
 }
