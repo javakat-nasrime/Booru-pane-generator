@@ -1,0 +1,9 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <!-- Broom: handle and bristles -->
+    <path android:fillColor="#FFFFFF"
+        android:pathData="M64,30 L68,34 L52,50 L48,46 Z" />
+    <path android:fillColor="#FFFFFF"
+        android:pathData="M46,48 L54,56 L50,60 C46,66 40,72 34,76 L30,74 L32,70 L28,72 L26,70 L30,64 L26,66 L34,54 C38,52 42,50 46,48 Z" />
+</vector>
