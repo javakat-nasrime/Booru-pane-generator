@@ -69,6 +69,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -85,6 +86,7 @@ import androidx.core.graphics.drawable.toBitmap
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
@@ -127,6 +129,25 @@ private fun AppSweepScreen(vm: MainViewModel) {
 
     var uninstalling by rememberSaveable { mutableStateOf<String?>(null) }
     var confirmUninstall by remember { mutableStateOf(false) }
+    var importMessage by remember { mutableStateOf<String?>(null) }
+    var importing by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+
+    val importLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        importing = true
+        scope.launch {
+            val r = vm.importTakeout(listOf(uri))
+            importing = false
+            importMessage = r.error ?: (
+                "Imported ${plural(r.records, "purchase")}. ${plural(r.matchedApps, "installed app")} " +
+                    "matched. Purchases that did not match are for apps no longer installed, " +
+                    "or listed on Play under a different name."
+                )
+        }
+    }
 
     val uninstallLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult()
@@ -143,7 +164,13 @@ private fun AppSweepScreen(vm: MainViewModel) {
         topBar = {
             TopAppBar(
                 title = { Text("App Sweep") },
-                actions = { OverflowMenu(vm) },
+                actions = {
+                    OverflowMenu(
+                        vm = vm,
+                        hasPurchases = state.purchaseCount > 0,
+                        onImport = { importLauncher.launch(arrayOf("*/*")) },
+                    )
+                },
             )
         },
         bottomBar = {
@@ -159,11 +186,11 @@ private fun AppSweepScreen(vm: MainViewModel) {
     ) { padding ->
         Column(Modifier.padding(padding).fillMaxSize()) {
             if (!state.loading && !state.hasUsageAccess) UsageAccessBanner(context)
-            FilterBar(state.filters, vm::setFilters)
+            FilterBar(state.filters, state.purchaseCount > 0, vm::setFilters)
             Summary(state)
             HorizontalDivider()
             when {
-                state.loading -> Box(Modifier.fillMaxSize(), Alignment.Center) {
+                state.loading || importing -> Box(Modifier.fillMaxSize(), Alignment.Center) {
                     CircularProgressIndicator()
                 }
                 state.visible.isEmpty() -> Box(Modifier.fillMaxSize().padding(24.dp), Alignment.Center) {
@@ -189,9 +216,15 @@ private fun AppSweepScreen(vm: MainViewModel) {
             onDismissRequest = { confirmUninstall = false },
             title = { Text("Uninstall ${state.selected.size} ${if (state.selected.size == 1) "app" else "apps"}?") },
             text = {
+                val paidSelected = state.visible.count {
+                    it.packageName in state.selected && it.paid?.paidForApp == true
+                }
+                val paidNote = if (paidSelected > 0) {
+                    " $paidSelected of them you paid for; Play lets you reinstall those without paying again."
+                } else ""
                 Text(
                     "Frees about ${formatBytes(state.selectedBytes)}. App data, including " +
-                        "local game saves, is deleted. Android asks you to confirm each app."
+                        "local game saves, is deleted. Android asks you to confirm each app.$paidNote"
                 )
             },
             confirmButton = {
@@ -205,10 +238,19 @@ private fun AppSweepScreen(vm: MainViewModel) {
             },
         )
     }
+
+    importMessage?.let { msg ->
+        AlertDialog(
+            onDismissRequest = { importMessage = null },
+            title = { Text("Google Takeout import") },
+            text = { Text(msg) },
+            confirmButton = { TextButton(onClick = { importMessage = null }) { Text("OK") } },
+        )
+    }
 }
 
 @Composable
-private fun OverflowMenu(vm: MainViewModel) {
+private fun OverflowMenu(vm: MainViewModel, hasPurchases: Boolean, onImport: () -> Unit) {
     var open by remember { mutableStateOf(false) }
     Box {
         IconButton(onClick = { open = true }) { Icon(Icons.Filled.MoreVert, "More") }
@@ -222,6 +264,16 @@ private fun OverflowMenu(vm: MainViewModel) {
             DropdownMenuItem(text = { Text("Rescan") }, onClick = {
                 vm.refresh(); open = false
             })
+            HorizontalDivider()
+            DropdownMenuItem(
+                text = { Text(if (hasPurchases) "Re-import Google Takeout…" else "Import Google Takeout…") },
+                onClick = { open = false; onImport() },
+            )
+            if (hasPurchases) {
+                DropdownMenuItem(text = { Text("Clear purchase data") }, onClick = {
+                    vm.clearPurchases(); open = false
+                })
+            }
         }
     }
 }
@@ -247,7 +299,7 @@ private fun UsageAccessBanner(context: Context) {
 }
 
 @Composable
-private fun FilterBar(filters: Filters, update: ((Filters) -> Filters) -> Unit) {
+private fun FilterBar(filters: Filters, hasPurchases: Boolean, update: ((Filters) -> Filters) -> Unit) {
     Column(Modifier.padding(horizontal = 12.dp)) {
         OutlinedTextField(
             value = filters.query,
@@ -274,6 +326,11 @@ private fun FilterBar(filters: Filters, update: ((Filters) -> Filters) -> Unit) 
             }
             ChoiceChip(UnusedFilter.entries, filters.unused, { it.label }) { u ->
                 update { it.copy(unused = u) }
+            }
+            if (hasPurchases) {
+                ChoiceChip(PaidFilter.entries, filters.paid, { it.label }) { p ->
+                    update { it.copy(paid = p) }
+                }
             }
             ChoiceChip(SortOrder.entries, filters.sort, { "Sort: " + it.label }) { s ->
                 update { it.copy(sort = s) }
@@ -318,12 +375,19 @@ private fun Summary(state: UiState) {
     val since = if (state.hasUsageAccess && state.usageDataSince > 0) {
         " · usage data since ${formatDate(state.usageDataSince)}"
     } else ""
-    Text(
-        "${state.visible.size} ${if (state.visible.size == 1) "app" else "apps"} · ${formatBytes(state.visibleBytes)}$since",
-        style = MaterialTheme.typography.labelMedium,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
-    )
+    val paid = if (state.purchaseCount > 0) {
+        "${plural(state.matchedPaidApps, "installed app")} with purchases"
+    } else {
+        "Paid apps: ⋮ → Import Google Takeout"
+    }
+    Column(Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
+        Text(
+            "${state.visible.size} ${if (state.visible.size == 1) "app" else "apps"} · ${formatBytes(state.visibleBytes)}$since",
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Text(paid, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
 }
 
 @Composable
@@ -366,6 +430,20 @@ private fun AppRow(
                 color = if (hasUsageAccess && app.lastUsed == 0L) MaterialTheme.colorScheme.error
                 else MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            app.paid?.let { p ->
+                val parts = buildList {
+                    p.appPrice?.let { add(if (it == "paid") "Paid" else "Paid $it") }
+                    if (p.inAppCount > 0) {
+                        add("${p.inAppCount} in-app ${if (p.inAppCount == 1) "purchase" else "purchases"}")
+                    }
+                }
+                Text(
+                    parts.joinToString(" · "),
+                    style = MaterialTheme.typography.bodySmall,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+            }
             val tags = buildList {
                 add(app.categoryTitle ?: "Uncategorized")
                 add(
@@ -424,6 +502,8 @@ private fun SelectionBar(count: Int, bytes: Long, onExport: () -> Unit, onUninst
         Spacer(Modifier.width(8.dp))
     }
 }
+
+private fun plural(n: Int, noun: String) = "$n $noun" + if (n == 1) "" else "s"
 
 private fun uninstallIntent(pkg: String) =
     Intent(Intent.ACTION_DELETE, Uri.fromParts("package", pkg, null))

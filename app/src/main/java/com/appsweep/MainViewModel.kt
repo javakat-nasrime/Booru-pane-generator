@@ -1,6 +1,8 @@
 package com.appsweep
 
 import android.app.Application
+import android.net.Uri
+import android.provider.OpenableColumns
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Dispatchers
@@ -36,10 +38,18 @@ enum class UnusedFilter(val label: String, val days: Int) {
     D365("Unused 1+ year", 365),
 }
 
+enum class PaidFilter(val label: String) {
+    ANY("Paid: any"),
+    PAID_OR_IAP("Paid or in-app"),
+    PAID_APP("Paid app"),
+    NOT_PAID("Nothing spent"),
+}
+
 data class Filters(
     val category: CategoryFilter = CategoryFilter.GAMES_AND_UNCATEGORIZED,
     val unused: UnusedFilter = UnusedFilter.D90,
     val sort: SortOrder = SortOrder.SIZE,
+    val paid: PaidFilter = PaidFilter.ANY,
     val hideSystem: Boolean = true,
     val query: String = "",
 )
@@ -53,10 +63,17 @@ data class UiState(
     val selected: Set<String> = emptySet(),
     val selectedBytes: Long = 0,
     val visibleBytes: Long = 0,
+    /** Imported purchase records; 0 means nothing imported yet. */
+    val purchaseCount: Int = 0,
+    val matchedPaidApps: Int = 0,
 )
+
+data class ImportResult(val records: Int, val matchedApps: Int, val error: String? = null)
 
 class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val scanner = AppScanner(app)
+    private val purchaseStore = PurchaseStore(app.filesDir.resolve("purchases.json"))
+    private val purchases = MutableStateFlow<List<PurchaseRecord>>(emptyList())
 
     private val scan = MutableStateFlow<ScanResult?>(null)
     private val filters = MutableStateFlow(Filters())
@@ -65,9 +82,17 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** Packages waiting for the system uninstall dialog, in order. */
     private val uninstallQueue = ArrayDeque<String>()
 
-    val state: StateFlow<UiState> = combine(scan, filters, selected) { result, f, sel ->
-        if (result == null) return@combine UiState(loading = true, filters = f)
-        val visible = applyFilters(result, f)
+    init {
+        viewModelScope.launch {
+            purchases.value = withContext(Dispatchers.IO) { purchaseStore.load() }
+        }
+    }
+
+    val state: StateFlow<UiState> = combine(scan, filters, selected, purchases) { rawScan, f, sel, recs ->
+        if (rawScan == null) return@combine UiState(loading = true, filters = f, purchaseCount = recs.size)
+        val paid = PurchaseMatcher.match(recs, rawScan.apps)
+        val result = rawScan.copy(apps = rawScan.apps.map { it.copy(paid = paid[it.packageName]) })
+        val visible = applyFilters(result, f, recs.isNotEmpty())
         val byPkg = result.apps.associateBy { it.packageName }
         val liveSel = sel.filterTo(HashSet()) { it in byPkg }
         UiState(
@@ -79,6 +104,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             selected = liveSel,
             selectedBytes = liveSel.sumOf { byPkg.getValue(it).totalBytes },
             visibleBytes = visible.sumOf { it.totalBytes },
+            purchaseCount = recs.size,
+            matchedPaidApps = paid.size,
         )
     }.stateIn(viewModelScope, SharingStarted.Eagerly, UiState())
 
@@ -86,6 +113,56 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             scan.value = withContext(Dispatchers.IO) { scanner.scan() }
         }
+    }
+
+    /** Imports a Takeout zip or the JSON files picked from one. */
+    suspend fun importTakeout(uris: List<Uri>): ImportResult = withContext(Dispatchers.IO) {
+        val resolver = getApplication<Application>().contentResolver
+        try {
+            val zipRecords = ArrayList<PurchaseRecord>()
+            val jsonFiles = ArrayList<Pair<String, String>>()
+            for (uri in uris) {
+                val name = displayName(uri)
+                val stream = resolver.openInputStream(uri) ?: continue
+                stream.use {
+                    if (name.lowercase().endsWith(".json")) {
+                        jsonFiles += name to it.readBytes().toString(Charsets.UTF_8)
+                    } else {
+                        zipRecords += TakeoutParser.parseZip(it)
+                    }
+                }
+            }
+            // A JSON file picked directly counts even if it was renamed.
+            val fromJson = if (jsonFiles.any { TakeoutParser.isPurchaseFile(it.first) }) {
+                TakeoutParser.parseFiles(jsonFiles)
+            } else {
+                jsonFiles.flatMap { TakeoutParser.parseJson(it.second) }
+            }
+            val records = TakeoutParser.dedupe(zipRecords + fromJson)
+            if (records.isEmpty()) {
+                return@withContext ImportResult(0, 0, "No app purchases found. Pick the Takeout " +
+                    "zip, or Purchase History.json from its \"Google Play Store\" folder.")
+            }
+            purchaseStore.save(records)
+            purchases.value = records
+            val apps = scan.value?.apps.orEmpty()
+            ImportResult(records.size, PurchaseMatcher.match(records, apps).size)
+        } catch (e: Exception) {
+            ImportResult(0, 0, "Could not read the file: ${e.message ?: e.javaClass.simpleName}")
+        }
+    }
+
+    fun clearPurchases() {
+        purchases.value = emptyList()
+        viewModelScope.launch(Dispatchers.IO) { purchaseStore.clear() }
+    }
+
+    private fun displayName(uri: Uri): String {
+        val resolver = getApplication<Application>().contentResolver
+        resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+            if (c.moveToFirst()) c.getString(0)?.let { return it }
+        }
+        return uri.lastPathSegment.orEmpty()
     }
 
     fun setFilters(transform: (Filters) -> Filters) = filters.update(transform)
@@ -123,7 +200,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private fun applyFilters(result: ScanResult, f: Filters): List<AppEntry> {
+    private fun applyFilters(result: ScanResult, f: Filters, havePurchases: Boolean): List<AppEntry> {
         val now = System.currentTimeMillis()
         val cutoff = now - TimeUnit.DAYS.toMillis(f.unused.days.toLong())
         val q = f.query.trim().lowercase()
@@ -141,6 +218,15 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 // Without usage access every app looks unused, so the filter is skipped.
                 f.unused == UnusedFilter.ANY || !result.hasUsageAccess ||
                     (it.lastUsed < cutoff && it.firstInstallTime < cutoff)
+            }
+            .filter {
+                // Without imported purchases every app looks unpaid, so the filter is skipped.
+                !havePurchases || when (f.paid) {
+                    PaidFilter.ANY -> true
+                    PaidFilter.PAID_OR_IAP -> it.paid != null
+                    PaidFilter.PAID_APP -> it.paid?.paidForApp == true
+                    PaidFilter.NOT_PAID -> it.paid == null
+                }
             }
             .filter { q.isEmpty() || it.label.lowercase().contains(q) || it.packageName.contains(q) }
             .sortedWith(

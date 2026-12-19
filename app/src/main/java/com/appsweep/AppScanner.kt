@@ -28,6 +28,8 @@ data class AppEntry(
     val foregroundMillis: Long,
     val firstInstallTime: Long,
     val installer: String?,
+    /** Purchases matched from an imported Takeout export; null when none. */
+    val paid: PaidInfo? = null,
 ) {
     val totalBytes: Long get() = appBytes + dataBytes + cacheBytes
     val fromPlayStore: Boolean get() = installer == PLAY_STORE
