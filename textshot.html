@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Text to image</title>
+<link rel="stylesheet" href="textshot/app.css">
+</head>
+<body data-view="edit">
+<header class="top">
+  <h1>Text to image</h1>
+  <a href="index.html">Booru panes</a>
+  <div class="export">
+    <output id="msg" role="status"></output>
+    <button id="copy" type="button">Copy image</button>
+    <button id="download" type="button" class="primary">Download</button>
+  </div>
+</header>
+<main>
+  <section class="write" aria-label="Text and options">
+    <textarea id="text" spellcheck="false" aria-label="Your text" placeholder="Paste text, Markdown or code, or drop a file here"></textarea>
+    <div class="kind">
+      <div class="seg" id="kind" role="group" aria-label="Read the text as">
+        <button type="button" data-kind="auto">Auto</button>
+        <button type="button" data-kind="markdown">Markdown</button>
+        <button type="button" data-kind="plain">Plain text</button>
+        <button type="button" data-kind="code">Code</button>
+      </div>
+      <p id="detected" aria-live="polite"></p>
+    </div>
+    <form class="opts" id="opts">
+      <label class="row">Width <input type="range" name="width" min="320" max="1200" step="20"><output></output></label>
+      <label class="row">Text size <input type="range" name="size" min="12" max="36"><output></output></label>
+      <label class="row">Margin <input type="range" name="margin" min="0" max="160" step="4"><output></output></label>
+      <label class="row">Shape
+        <select name="shape">
+          <option value="fit">Fits the text</option>
+          <option value="1">Square, 1:1</option>
+          <option value="1.25">Portrait, 4:5</option>
+          <option value="1.7777777778">Story, 9:16</option>
+          <option value="0.5625">Wide, 16:9</option>
+        </select>
+      </label>
+      <div class="row">
+        <label><input type="checkbox" name="backdrop"> Backdrop</label>
+        <input type="color" name="color" aria-label="Backdrop colour">
+        <button type="button" id="color-reset">Use preset colour</button>
+      </div>
+      <label class="row">File
+        <select name="format">
+          <option value="png">PNG</option>
+          <option value="jpeg">JPEG</option>
+        </select>
+        <select name="scale" aria-label="Resolution">
+          <option value="1">1x</option>
+          <option value="2">2x</option>
+          <option value="3">3x</option>
+        </select>
+      </label>
+      <div class="checks">
+        <label><input type="checkbox" name="breaks"> Keep line breaks</label>
+        <label><input type="checkbox" name="smart"> Curly quotes and dashes</label>
+        <label id="title-opt"><input type="checkbox" name="title"> First line is a title</label>
+      </div>
+    </form>
+  </section>
+  <section class="look" aria-label="Preview">
+    <div class="stage" id="stage"><div id="frame"><div id="preview"></div></div></div>
+    <p id="dims"></p>
+    <div class="presets" id="presets" role="group" aria-label="Style"></div>
+  </section>
+</main>
+<nav class="views" aria-label="View">
+  <button type="button" data-view="edit">Edit</button>
+  <button type="button" data-view="look">Style and preview</button>
+</nav>
+<script src="vendor/marked.js"></script>
+<script src="vendor/dompurify.js"></script>
+<script src="vendor/highlight.js"></script>
+<script src="textshot/detect.js"></script>
+<script src="textshot/presets.js"></script>
+<script src="textshot/app.js"></script>
+</body>
+</html>
