@@ -33,6 +33,7 @@ textarea { width: 100%; resize: vertical; font-family: ui-monospace, Menlo, Cons
 .modes button:last-child { border-radius: 0 4px 4px 0; border-left: 0; }
 .modes button.on { background: #4a5263; border-color: #5a6375; color: #fff; }
 #reset { margin-left: auto; }
+.top .other { color: #a9c4f5; white-space: nowrap; }
 
 main { flex: 1; display: flex; min-height: 0; }
 .editor { width: 400px; flex: none; overflow: auto; padding: 12px 14px; border-right: 1px solid #2a2f3a; }
